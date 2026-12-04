@@ -116,6 +116,11 @@ func (c *CLI) run(ctx context.Context, args ...string) ([]byte, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.Path, args...)
 	hideWindow(cmd)
+	// On macOS, Tailscale.app's binary decides CLI vs GUI mode by checking
+	// whether TERM is set. Finder-launched .app bundles have no TERM.
+	if os.Getenv("TERM") == "" {
+		cmd.Env = append(os.Environ(), "TERM=xterm-256color")
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
