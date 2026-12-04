@@ -1,94 +1,104 @@
 # tsdrop
 
-在**同一个 Tailscale 网络（tailnet）**内的设备（macOS / Windows / Linux）之间互发**文件**和**文字消息**。
+**English** | [简体中文](./README.zh-CN.md)
 
-- 依赖本机已安装并登录的 Tailscale，不内置、不分发 Tailscale 安装包。
-- 支持同一 tailnet 下不同账号或打了 `tag:*` 标签的设备之间互传（弥补 Taildrop 仅限同账号的限制）。
-- **桌面端（macOS / Windows）**：提供基于 [MyGo](https://mygo.run) 的纯 Go 原生 GPU 桌面应用（`tsdrop-desktop`，无 WebView、支持菜单栏/系统托盘常驻、原生文件拖拽与系统通知），也提供本地网页版（`tsdrop serve`）。
-- **Linux 无桌面**：单文件后台服务，收到的文件自动落盘到 `~/tsdrop-inbox/`，消息追加写入 `messages.log`，支持命令行发送与实时跟踪。
+Send **files** and **text messages** directly between devices in your **Tailscale network (tailnet)** across macOS, Windows, and Linux.
 
-## 快速开始
+- **Uses your existing Tailscale installation** — does not bundle or redistribute Tailscale.
+- **Works across accounts and tagged devices** — transfers work between any devices in the same tailnet, including `tag:*` servers (unlike Taildrop, which is limited to a single user's devices).
+- **Native Desktop App (`tsdrop-desktop`)** — pure-Go GPU desktop UI powered by [MyGo](https://mygo.run) (Metal on macOS, Direct3D 11 on Windows, no WebView/Electron), with system tray/menu bar persistence, native file drag-and-drop, and desktop notifications.
+- **CLI & Local Web UI (`tsdrop`)** — single binary for headless Linux servers (auto-saves received files to `~/tsdrop-inbox/` and appends messages to `messages.log`) or desktop browser UI (`http://127.0.0.1:7798`).
 
-### 1. 原生桌面版（macOS / Windows 推荐）
+## Download
 
-直接运行 `tsdrop-desktop`（Windows 为 `tsdrop-desktop-windows-amd64.exe`）：
-- 自动监听本机 Tailscale IP 的 `7799` 端口，并在系统托盘/菜单栏常驻。
-- 点关闭按钮会最小化到托盘继续后台接收；右键托盘图标可打开收件箱或退出。
-- 选中左侧设备后，直接拖拽文件或输入文字即可发送；点击收到的文件气泡可在 Finder/资源管理器中定位文件。
-- 默认收件目录：`~/Downloads/tsdrop/`。
+Prebuilt binaries for macOS, Windows, and Linux are available on the [GitHub Releases](https://github.com/xcuYao/tsdrop/releases/latest) page:
 
-### 2. 本地网页 / 命令行版（`tsdrop`）
+- **Native Desktop**: `tsdrop-desktop-darwin-arm64`, `tsdrop-desktop-darwin-amd64`, `tsdrop-desktop-windows-amd64.exe`
+- **CLI / Web UI**: `tsdrop-darwin-*`, `tsdrop-linux-*`, `tsdrop-windows-amd64.exe`
 
-macOS / Windows（带本地网页 `http://127.0.0.1:7798`）：
+## Quick Start
+
+### 1. Native Desktop App (macOS / Windows)
+
+Download and run `tsdrop-desktop` (`tsdrop-desktop-windows-amd64.exe` on Windows):
+- Automatically listens on your Tailscale IP (`:7799`) and stays resident in the menu bar / system tray.
+- Closing the window hides it to the tray so background receiving keeps working; right-click the tray icon to open the inbox or quit.
+- Select a peer on the left, then drag & drop files or type a message to send. Click a received file bubble to reveal it in Finder / Explorer.
+- Default inbox directory: `~/Downloads/tsdrop/`.
+
+### 2. CLI & Local Web UI (`tsdrop`)
+
+macOS / Windows (opens the local web UI at `http://127.0.0.1:7798`):
 ```bash
 ./tsdrop serve --open
 ```
 
-Linux（默认无网页界面，后台收件箱模式）：
+Linux (headless inbox mode, web UI disabled by default):
 ```bash
 ./tsdrop serve
 ```
 
-### 3. 命令行发送与查看（不需要本机先运行 serve）
+### 3. Command-Line Usage (no local `serve` required to send)
 
 ```bash
-# 查看同一 tailnet 里的设备，以及哪些正在运行 tsdrop
+# List tailnet devices and probe which ones are running tsdrop
 tsdrop peers
 
-# 发送文件（支持短名、MagicDNS 名或 100.x IP，支持多文件）
+# Send file(s) by short name, MagicDNS name, or Tailscale IP
 tsdrop send my-nas ./report.pdf ./demo.zip
 
-# 发送文字消息
-tsdrop msg win-pc "下班了"
-echo "构建完成" | tsdrop msg my-mac -
+# Send a text message
+tsdrop msg win-pc "Heading home"
+echo "Build succeeded" | tsdrop msg my-mac -
 
-# 查看或实时跟踪收件箱（适合 Linux 终端）
+# View or follow received files and messages (handy on Linux)
 tsdrop inbox
 tsdrop inbox -f
 ```
 
-## 开机自启（CLI / Linux 服务器）
+## Autostart Service (CLI / Linux Server)
 
 ```bash
-# 安装为后台自启服务（macOS LaunchAgent / Linux systemd user / Windows 启动项）
+# Install background service (macOS LaunchAgent / Linux systemd user / Windows Startup)
 tsdrop service install
 
-# Linux 安装为系统级服务：
+# Linux system-wide systemd service:
 sudo tsdrop service install --system
 
-# 卸载
+# Uninstall
 tsdrop service uninstall
 ```
 
-## 常用参数
+## Flags
 
-| 参数 | 默认值 | 说明 |
+| Flag | Default | Description |
 |---|---|---|
-| `--inbox` | Mac/Win: `~/Downloads/tsdrop`<br>Linux: `~/tsdrop-inbox` | 收件目录 |
-| `--port` | `7799` | 节点间通信端口（仅监听本机 Tailscale IP） |
-| `--ui` | Mac/Win: `127.0.0.1:7798`<br>Linux: `false` | 本地网页监听地址（仅 `tsdrop` CLI） |
-| `--allow` | 空（允许 tailnet 内所有设备） | 白名单，逗号分隔，支持设备名、`tag:server`、登录邮箱或 IP |
-| `--max-size` | `20GB` | 单文件大小上限（`0` 不限制） |
+| `--inbox` | macOS/Win: `~/Downloads/tsdrop`<br>Linux: `~/tsdrop-inbox` | Directory for received files and `messages.log` |
+| `--port` | `7799` | Peer transfer TCP port (bound to Tailscale IPs only) |
+| `--ui` | macOS/Win: `127.0.0.1:7798`<br>Linux: `false` | Local web UI listen address (`tsdrop` CLI only) |
+| `--allow` | empty (allow all peers in tailnet) | Comma-separated allowlist: peer names, `tag:server`, logins, or IPs |
+| `--max-size` | `20GB` | Maximum single file size (`0` for unlimited) |
 
-## 权限与 Tailscale ACL
+## Security & Tailscale ACLs
 
-- **鉴权**：接收端仅监听本机 Tailscale IP，只接受 Tailscale 网段来源，并通过本机 `tailscale whois` 反查来源 IP 对应的设备身份；可叠加 `--allow` 白名单。
-- **ACL**：如果 Tailscale 管理后台配置了自定义 ACL，需放行 `7799` 端口，例如：
+- **Authentication**: The receiver binds exclusively to Tailscale IPs, rejects non-Tailscale source addresses, and verifies the sender's identity via local `tailscale whois`. You can further restrict senders with `--allow`.
+- **Integrity**: Files are streamed to a `.part` temporary file, verified with SHA-256 over HTTP trailers, sanitized against path traversal, and atomically renamed into the inbox.
+- **Tailscale ACLs**: If you use custom ACLs in the Tailscale admin console, allow TCP port `7799`, for example:
   ```json
   {"action": "accept", "src": ["autogroup:member", "tag:home", "tag:server"], "dst": ["*:7799"]}
   ```
-- **自定义 Tailscale CLI 路径**：如果程序找不到 `tailscale`，可设置环境变量 `TSDROP_TAILSCALE=/path/to/tailscale`。
+- **Custom Tailscale CLI path**: Set `TSDROP_TAILSCALE=/path/to/tailscale` if the binary is not in a standard location.
 
-## 构建与交叉编译
+## Building from Source
 
 ```bash
-# 运行测试
+# Run tests
 make test
 
-# 编译全平台 CLI / 网页版（输出到 dist/）
+# Cross-compile CLI / Web UI for all platforms (outputs to dist/)
 make dist
 
-# 编译原生桌面版（CGO_ENABLED=0，支持在 macOS 上直接交叉编译 Windows 无黑框版）
+# Cross-compile native desktop app (CGO_ENABLED=0)
 make dist-desktop
 ```
 
