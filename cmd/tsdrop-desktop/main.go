@@ -856,25 +856,49 @@ func (a *desktopApp) view(c *ui.Context) {
 				})
 			}
 
-			// Modern chat composer box (AGY-style: attachment tray + [+] input [Send])
-			ui.Column(c).FillWidth().Padding(10, 18, 10, 18).Gap(8).Children(func() {
-				ui.Column(c).FillWidth().Radius(14).Border(1.5, pal.border).Background(pal.cardBg).Padding(8, 10).Gap(8).Children(func() {
-					// Staged attachments preview strip
+			// AGY-style spacious composer card:
+			// [ Attachments strip ]
+			// [ Borderless multiline text area ]
+			// [ (+) left toolbar              (->) circular send button ]
+			ui.Column(c).FillWidth().Padding(8, 20, 14, 20).Children(func() {
+				ui.Column(c).FillWidth().Radius(18).Border(1.5, pal.border).Background(pal.mainBg).Padding(12, 14, 10, 14).Gap(8).Children(func() {
+					// 1. Staged attachments preview strip (top)
 					if len(a.attachments) > 0 {
 						ui.ScrollHorizontal(c.Key("att-strip")).FillWidth().Children(func() {
-							ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Row(c).Padding(0, 0, 4, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 								for _, att := range a.attachments {
 									att := att
 									a.renderAttachmentChip(c, att, pal)
 								}
 							})
 						})
+						ui.Divider(c)
 					}
 
-					// Input row: [ + ] [ TextInput ] [ Send ]
-					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						// Left "+" button for picking files
-						plusBtn := ui.Box(c.Key("pick-file")).Width(34).Height(34).Radius(10).Center()
+					// 2. Borderless multiline text input: starts at 1 line, grows up to 5 lines, then scrolls
+					ui.TextAreaBase(c.Key("msg-input"), &a.draft).
+						FillWidth().
+						Lines(1, 5).
+						Padding(2, 4).
+						FontSize(14).
+						TextColor(pal.text).
+						Bind(&a.msgHandle).
+						Disabled(!hasPeer).
+						Placeholder("输入消息…（Enter 发送，Shift+Enter 换行，Ctrl/Cmd+V 粘贴截图）").
+						OnPaste(func(_ string) bool {
+							return a.handleClipboardPaste()
+						}).
+						OnTextKey(func(k ui.TextKey) bool {
+							if k.Key == ui.KeyEnter && k.Mods == 0 {
+								a.sendComposer()
+								return true
+							}
+							return false
+						})
+
+					// 3. Bottom toolbar: [ + ]  ...  [ -> ]
+					ui.Row(c).FillWidth().Padding(2, 0, 0, 0).Gap(8).AlignItems(ui.Center).Children(func() {
+						plusBtn := ui.Box(c.Key("pick-file")).Width(32).Height(32).Radius(16).Center()
 						if hasPeer {
 							if plusBtn.Hovered() {
 								plusBtn.Background(pal.soft)
@@ -884,29 +908,21 @@ func (a *desktopApp) view(c *ui.Context) {
 							}
 						}
 						plusBtn.Children(func() {
-							col := pal.primary
+							col := pal.text
 							if !hasPeer {
 								col = pal.muted.Alpha(0.5)
 							}
 							ui.Icon(c, iconPlus).Width(18).Height(18).TextColor(col)
 						})
 
-						// Text input with clipboard image/file paste support
-						inp := ui.TextInput(c.Key("msg-input"), &a.draft).
-							Grow(1).
-							Bind(&a.msgHandle).
-							Disabled(!hasPeer).
-							Placeholder("输入消息、拖入文件，或 Ctrl/Cmd+V 粘贴截图…").
-							OnPaste(func(_ string) bool {
-								return a.handleClipboardPaste()
-							})
-						if inp.Submitted() {
-							a.sendComposer()
+						if hasPeer {
+							ui.Textf(c, "发给 %s", peer.Name).FontSize(12).TextColor(pal.muted)
 						}
+						ui.Spacer(c)
 
-						// Right send icon button in brand primary color
+						// Circular send arrow button (AGY style, brand primary color)
 						canSend := hasPeer && !a.sending && (strings.TrimSpace(a.draft) != "" || len(a.attachments) > 0)
-						sendBtn := ui.Box(c.Key("send-btn")).Width(36).Height(34).Radius(10).Center()
+						sendBtn := ui.Box(c.Key("send-btn")).Width(34).Height(34).Radius(17).Center()
 						if canSend {
 							bg := pal.primary
 							if sendBtn.Hovered() {
@@ -924,7 +940,7 @@ func (a *desktopApp) view(c *ui.Context) {
 							if !canSend {
 								icCol = pal.muted
 							}
-							ui.Icon(c, iconSend).Width(16).Height(16).TextColor(icCol)
+							ui.Icon(c, iconSend).Width(17).Height(17).TextColor(icCol)
 						})
 					})
 				})
@@ -940,19 +956,37 @@ func (a *desktopApp) view(c *ui.Context) {
 }
 
 func (a *desktopApp) renderAttachmentChip(c *ui.Context, att *pendingAttachment, pal brandPalette) {
-	ui.Row(c.Key("att-"+att.ID)).Padding(6, 8).Radius(10).Gap(8).
-		AlignItems(ui.Center).Background(pal.mainBg).Border(1, pal.border).Children(func() {
-		if att.Thumb != nil {
-			ui.Image(c, att.Thumb).Width(42).Height(42).Radius(6)
-		} else {
-			ic := iconFile
-			if att.IsImage {
-				ic = iconImage
-			}
-			ui.Box(c).Width(36).Height(36).Radius(8).Background(pal.soft).Center().Children(func() {
-				ui.Icon(c, ic).Width(18).Height(18).TextColor(pal.primary)
+	// Image attachment: clean square thumbnail with floating circular X button at top-right (AGY style).
+	if att.Thumb != nil {
+		ui.Box(c.Key("att-" + att.ID)).Width(64).Height(64).Padding(6, 6, 0, 0).Children(func() {
+			ui.Box(c).Width(56).Height(56).Radius(10).Border(1, pal.border).Background(pal.cardBg).Center().Children(func() {
+				ui.Image(c, att.Thumb).Width(54).Height(54).Radius(9)
 			})
-		}
+			rm := ui.Box(c.Key("rm-"+att.ID)).Absolute().Top(0).Right(0).Width(20).Height(20).Radius(10).
+				Border(1, pal.border).Background(pal.mainBg).Center()
+			if rm.Hovered() {
+				rm.Background(pal.coral).Border(1, pal.coral)
+			}
+			if rm.Clicked() {
+				a.removeAttachment(att.ID)
+			}
+			rm.Children(func() {
+				col := pal.text
+				if rm.Hovered() {
+					col = ui.Hex("#ffffff")
+				}
+				ui.Icon(c, iconX).Width(11).Height(11).TextColor(col)
+			})
+		})
+		return
+	}
+
+	// Non-image file attachment: keep file icon, name, size, and remove button.
+	ui.Row(c.Key("att-"+att.ID)).Padding(6, 8).Radius(10).Gap(8).
+		AlignItems(ui.Center).Background(pal.cardBg).Border(1, pal.border).Children(func() {
+		ui.Box(c).Width(34).Height(34).Radius(8).Background(pal.soft).Center().Children(func() {
+			ui.Icon(c, iconFile).Width(16).Height(16).TextColor(pal.primary)
+		})
 		ui.Column(c).MaxWidth(150).Gap(2).Children(func() {
 			ui.Text(c, att.Name).FontSize(12).Bold().TextColor(pal.text)
 			ui.Text(c, fmtBytes(att.Size)).FontSize(10).TextColor(pal.muted)
