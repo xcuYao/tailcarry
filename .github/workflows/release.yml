@@ -1,0 +1,43 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Vet & Test
+        run: |
+          go vet ./...
+          go test ./... -race
+
+      - name: Build all targets
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          make VERSION="$VERSION" dist dist-desktop
+          (cd dist && sha256sum tsdrop-* > checksums.txt)
+          ls -lh dist/
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/tsdrop-* \
+            dist/checksums.txt \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes
