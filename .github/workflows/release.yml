@@ -29,6 +29,7 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           make VERSION="$VERSION" dist dist-desktop
+          rm -f dist/tsdrop-desktop-darwin-arm64 dist/tsdrop-desktop-darwin-amd64
           (cd dist && sha256sum tsdrop-* > checksums.txt)
           ls -lh dist/
 

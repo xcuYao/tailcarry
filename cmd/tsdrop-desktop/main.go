@@ -1,14 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"context"
+	_ "embed"
 	"flag"
 	"fmt"
-	"image"
-	"image/color"
-	"image/draw"
-	"image/png"
 	"log"
 	"os"
 	"path/filepath"
@@ -27,6 +23,12 @@ import (
 	"tsdrop/internal/sender"
 	"tsdrop/internal/tsclient"
 )
+
+//go:embed icon.png
+var appIconPNG []byte
+
+//go:embed icon-tray.png
+var trayIconPNG []byte
 
 var version = "0.2.0"
 
@@ -155,6 +157,7 @@ func main() {
 }
 
 func (a *desktopApp) onReady() {
+	_ = mygo.App.Dock.SetIcon(appIconPNG)
 	a.win = mygo.NewWindow(mygo.WindowOptions{
 		Title:     "tsdrop",
 		Width:     940,
@@ -180,8 +183,8 @@ func (a *desktopApp) onReady() {
 
 func (a *desktopApp) setupTray() {
 	tray, err := mygo.NewTray(mygo.TrayOptions{
-		Icon:           trayIcon(),
-		IconIsTemplate: true,
+		Icon:           trayIconPNG,
+		IconIsTemplate: false,
 		ToolTip:        "tsdrop — Tailscale 文件与消息互传",
 	})
 	if err != nil {
@@ -836,26 +839,4 @@ func fmtBytes(n int64) string {
 		exp++
 	}
 	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGTPE"[exp])
-}
-
-// trayIcon draws a crisp arrow-drop icon: monochrome black on macOS for
-// template tinting, Tailscale-style blue on Windows/Linux.
-func trayIcon() []byte {
-	img := image.NewNRGBA(image.Rect(0, 0, 32, 32))
-	ink := color.NRGBA{R: 37, G: 99, B: 235, A: 255}
-	if runtime.GOOS == "darwin" {
-		ink = color.NRGBA{A: 255}
-	}
-	for _, r := range []image.Rectangle{
-		image.Rect(14, 4, 18, 20),  // vertical shaft
-		image.Rect(9, 14, 23, 18),  // arrow shoulders
-		image.Rect(11, 18, 21, 21), // arrow head mid
-		image.Rect(14, 21, 18, 24), // arrow tip
-		image.Rect(5, 25, 27, 28),  // tray base
-	} {
-		draw.Draw(img, r, image.NewUniform(ink), image.Point{}, draw.Src)
-	}
-	var b bytes.Buffer
-	_ = png.Encode(&b, img)
-	return b.Bytes()
 }
