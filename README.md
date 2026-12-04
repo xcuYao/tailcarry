@@ -17,7 +17,7 @@ Send **files** and **text messages** directly between devices in your **Tailscal
 
 Prebuilt binaries for macOS, Windows, and Linux are available on the [GitHub Releases](https://github.com/xcuYao/tsdrop/releases/latest) page:
 
-- **Native Desktop**: `tsdrop-desktop-darwin-arm64.zip` (`tsdrop.app`), `tsdrop-desktop-darwin-amd64.zip` (`tsdrop.app`), `tsdrop-desktop-windows-amd64.exe`
+- **Native Desktop**: `tsdrop-desktop-macos-arm64.dmg` (Apple Silicon), `tsdrop-desktop-macos-amd64.dmg` (Intel Mac), `tsdrop-desktop-windows-amd64.exe`
 - **CLI / Web UI**: `tsdrop-darwin-*`, `tsdrop-linux-*`, `tsdrop-windows-amd64.exe`
 
 ## Quick Start

@@ -17,7 +17,7 @@
 
 各平台预编译二进制可在 [GitHub Releases](https://github.com/xcuYao/tsdrop/releases/latest) 直接下载：
 
-- **原生桌面版**：`tsdrop-desktop-darwin-arm64.zip`（解压即 `tsdrop.app`）、`tsdrop-desktop-darwin-amd64.zip`（解压即 `tsdrop.app`）、`tsdrop-desktop-windows-amd64.exe`
+- **原生桌面版**：`tsdrop-desktop-macos-arm64.dmg`（Apple Silicon / M 芯片）、`tsdrop-desktop-macos-amd64.dmg`（Intel Mac）、`tsdrop-desktop-windows-amd64.exe`
 - **CLI / 网页版**：`tsdrop-darwin-*`、`tsdrop-linux-*`、`tsdrop-windows-amd64.exe`
 
 ## 快速开始

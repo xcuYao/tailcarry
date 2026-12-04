@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  build-cli-and-windows:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -25,20 +25,70 @@ jobs:
           go vet ./...
           go test ./... -race
 
-      - name: Build all targets
+      - name: Build CLI & Windows desktop
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          make VERSION="$VERSION" dist dist-desktop
-          rm -f dist/tsdrop-desktop-darwin-arm64 dist/tsdrop-desktop-darwin-amd64
-          (cd dist && sha256sum tsdrop-* > checksums.txt)
+          make VERSION="$VERSION" dist
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build \
+            -ldflags "-s -w -X main.version=${VERSION} -H=windowsgui" \
+            -o dist/tsdrop-desktop-windows-amd64.exe ./cmd/tsdrop-desktop
           ls -lh dist/
 
-      - name: Create GitHub Release
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-and-windows
+          path: dist/*
+
+  build-macos-dmg:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build macOS desktop DMGs
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build \
+            -ldflags "-s -w -X main.version=${VERSION}" \
+            -o /tmp/tsdrop-desktop-arm64 ./cmd/tsdrop-desktop
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build \
+            -ldflags "-s -w -X main.version=${VERSION}" \
+            -o /tmp/tsdrop-desktop-amd64 ./cmd/tsdrop-desktop
+          bash scripts/package-macos-dmg.sh /tmp/tsdrop-desktop-arm64 dist/tsdrop-desktop-macos-arm64.dmg "$VERSION"
+          bash scripts/package-macos-dmg.sh /tmp/tsdrop-desktop-amd64 dist/tsdrop-desktop-macos-amd64.dmg "$VERSION"
+          ls -lh dist/
+
+      - name: Upload macOS DMGs
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg
+          path: dist/*.dmg
+
+  release:
+    needs: [build-cli-and-windows, build-macos-dmg]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate checksums & Create Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          (cd release-assets && sha256sum tsdrop-* > checksums.txt)
+          ls -lh release-assets/
           gh release create "$GITHUB_REF_NAME" \
-            dist/tsdrop-* \
-            dist/checksums.txt \
+            release-assets/tsdrop-* \
+            release-assets/checksums.txt \
             --title "$GITHUB_REF_NAME" \
             --generate-notes
