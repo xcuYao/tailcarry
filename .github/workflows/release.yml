@@ -57,19 +57,19 @@ jobs:
           mkdir -p dist
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build \
             -ldflags "-s -w -X main.version=${VERSION}" \
-            -o /tmp/tsdrop-desktop-arm64 ./cmd/tsdrop-desktop
+            -o dist/tsdrop-desktop-darwin-arm64 ./cmd/tsdrop-desktop
           CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build \
             -ldflags "-s -w -X main.version=${VERSION}" \
-            -o /tmp/tsdrop-desktop-amd64 ./cmd/tsdrop-desktop
-          bash scripts/package-macos-dmg.sh /tmp/tsdrop-desktop-arm64 dist/tsdrop-desktop-macos-arm64.dmg "$VERSION"
-          bash scripts/package-macos-dmg.sh /tmp/tsdrop-desktop-amd64 dist/tsdrop-desktop-macos-amd64.dmg "$VERSION"
+            -o dist/tsdrop-desktop-darwin-amd64 ./cmd/tsdrop-desktop
+          bash scripts/package-macos-dmg.sh dist/tsdrop-desktop-darwin-arm64 dist/tsdrop-desktop-macos-arm64.dmg "$VERSION"
+          bash scripts/package-macos-dmg.sh dist/tsdrop-desktop-darwin-amd64 dist/tsdrop-desktop-macos-amd64.dmg "$VERSION"
           ls -lh dist/
 
-      - name: Upload macOS DMGs
+      - name: Upload macOS DMGs & updater binaries
         uses: actions/upload-artifact@v4
         with:
           name: macos-dmg
-          path: dist/*.dmg
+          path: dist/*
 
   release:
     needs: [build-cli-and-windows, build-macos-dmg]

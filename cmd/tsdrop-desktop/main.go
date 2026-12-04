@@ -24,6 +24,7 @@ import (
 	"tsdrop/internal/peerapi"
 	"tsdrop/internal/sender"
 	"tsdrop/internal/tsclient"
+	"tsdrop/internal/updater"
 )
 
 //go:embed icon.png
@@ -32,7 +33,7 @@ var appIconPNG []byte
 //go:embed icon-tray.png
 var trayIconPNG []byte
 
-var version = "0.3.1"
+var version = "0.4.0"
 
 // Brand palette derived from the tsdrop pigeon icon:
 // warm taupe brown (#A6896F / #8B6D54), coral red corner (#E85D4A), warm cream (#FAF7F2).
@@ -136,8 +137,12 @@ type desktopApp struct {
 	attachments []*pendingAttachment
 	draft       string
 	statusText  string
-	sending     bool
-	refreshing  bool
+	sending          bool
+	refreshing       bool
+	checkingUpdate   bool
+	updating         bool
+	updateProgress   float64
+	availableUpdate  *updater.Release
 }
 
 func defaultInbox() string {
@@ -152,6 +157,7 @@ func defaultInbox() string {
 }
 
 func main() {
+	updater.CleanupOld()
 	inboxFlag := flag.String("inbox", defaultInbox(), "directory to save received files and messages")
 	portFlag := flag.Int("port", peerapi.DefaultPort, "TCP port to listen on Tailscale IPs")
 	allowFlag := flag.String("allow", "", "comma-separated allowlist of peer names, tags, logins, or IPs")
@@ -244,6 +250,14 @@ func (a *desktopApp) onReady() {
 	a.setupTray()
 	go a.watchEvents()
 	go a.periodicRefresh()
+	go func() {
+		select {
+		case <-a.ctx.Done():
+			return
+		case <-time.After(3 * time.Second):
+			a.checkUpdateAsync(true)
+		}
+	}()
 }
 
 func (a *desktopApp) setupTray() {
@@ -261,6 +275,7 @@ func (a *desktopApp) setupTray() {
 	menu := mygo.NewMenu([]*mygo.MenuItem{
 		{Label: "显示 tsdrop 窗口", Click: func(*mygo.MenuItem, *mygo.Window) { a.showWindow() }},
 		{Label: "打开收件箱", Click: func(*mygo.MenuItem, *mygo.Window) { _ = mygo.Shell.OpenPath(a.inbox) }},
+		{Label: "检查更新", Click: func(*mygo.MenuItem, *mygo.Window) { a.showWindow(); a.checkUpdateAsync(false) }},
 		mygo.Separator(),
 		{Label: "退出 tsdrop", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 	})
@@ -644,6 +659,72 @@ func (a *desktopApp) sendOneAttachment(target tsclient.Peer, att *pendingAttachm
 	return nil
 }
 
+func (a *desktopApp) checkUpdateAsync(silent bool) {
+	if a.checkingUpdate || a.updating {
+		return
+	}
+	mygo.RunOnMain(func() {
+		a.checkingUpdate = true
+		if !silent {
+			a.statusText = "正在检查更新…"
+		}
+		a.invalidate()
+	})
+	go func() {
+		rel, err := updater.Check(a.ctx, updater.DefaultRepo, version)
+		mygo.RunOnMain(func() {
+			a.checkingUpdate = false
+			if err != nil {
+				if !silent {
+					a.statusText = "检查更新失败：" + err.Error()
+				}
+			} else if rel != nil {
+				a.availableUpdate = rel
+				a.statusText = fmt.Sprintf("发现新版本 %s，点击左上角按钮即可一键升级", rel.TagName)
+			} else if !silent {
+				a.statusText = fmt.Sprintf("当前已是最新版本 (v%s)", version)
+			}
+			a.invalidate()
+		})
+	}()
+}
+
+func (a *desktopApp) applyUpdateAsync() {
+	rel := a.availableUpdate
+	if rel == nil || a.updating {
+		return
+	}
+	a.updating = true
+	a.updateProgress = 0
+	a.statusText = fmt.Sprintf("正在下载 %s…", rel.TagName)
+	a.invalidate()
+
+	go func() {
+		err := updater.Apply(a.ctx, rel, func(done, total int64) {
+			pct := 0.0
+			if total > 0 {
+				pct = float64(done) / float64(total)
+			}
+			mygo.RunOnMain(func() {
+				a.updateProgress = pct
+				a.statusText = fmt.Sprintf("正在下载 %s… %.0f%% (%s / %s)", rel.TagName, pct*100, fmtBytes(done), fmtBytes(total))
+				a.invalidate()
+			})
+		})
+		mygo.RunOnMain(func() {
+			if err != nil {
+				a.updating = false
+				a.statusText = "更新失败：" + err.Error()
+				a.invalidate()
+				return
+			}
+			a.statusText = "更新完成，正在重启…"
+			a.invalidate()
+			mygo.App.Quit()
+		})
+	}()
+}
+
 func (a *desktopApp) invalidate() {
 	if a.win != nil {
 		a.win.Invalidate()
@@ -674,10 +755,41 @@ func (a *desktopApp) view(c *ui.Context) {
 					ui.Image(c, a.logoBitmap).Width(34).Height(34).Radius(8)
 				}
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 						ui.Text(c, "tsdrop").FontSize(16).Bold().TextColor(pal.text)
 						ui.Spacer(c)
-						ui.Text(c, "v"+version).FontSize(10).TextColor(pal.muted)
+						if a.availableUpdate != nil {
+							updBtn := ui.Row(c.Key("upd-btn")).Padding(2, 8).Radius(10).Gap(4).AlignItems(ui.Center).Background(pal.coral)
+							if updBtn.Hovered() && !a.updating {
+								updBtn.Opacity(0.9)
+							}
+							if updBtn.Clicked() && !a.updating {
+								a.applyUpdateAsync()
+							}
+							updBtn.Children(func() {
+								ui.Icon(c, iconDownload).Width(11).Height(11).TextColor(ui.Hex("#ffffff"))
+								lbl := "升级 " + a.availableUpdate.TagName
+								if a.updating {
+									lbl = fmt.Sprintf("%.0f%%", a.updateProgress*100)
+								}
+								ui.Text(c, lbl).FontSize(10).Bold().TextColor(ui.Hex("#ffffff"))
+							})
+						} else {
+							verBtn := ui.Box(c.Key("ver-btn")).Padding(2, 6).Radius(6)
+							if verBtn.Hovered() && !a.checkingUpdate {
+								verBtn.Background(pal.soft)
+							}
+							if verBtn.Clicked() && !a.checkingUpdate {
+								a.checkUpdateAsync(false)
+							}
+							verBtn.Children(func() {
+								lbl := "v" + version
+								if a.checkingUpdate {
+									lbl = "检查中…"
+								}
+								ui.Text(c, lbl).FontSize(10).TextColor(pal.muted)
+							})
+						}
 					})
 					selfLine := "正在连接 Tailscale…"
 					if a.tsErr != "" {
