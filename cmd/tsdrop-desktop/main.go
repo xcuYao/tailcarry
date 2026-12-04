@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -31,7 +32,7 @@ var appIconPNG []byte
 //go:embed icon-tray.png
 var trayIconPNG []byte
 
-var version = "0.3.0"
+var version = "0.3.1"
 
 // Brand palette derived from the tsdrop pigeon icon:
 // warm taupe brown (#A6896F / #8B6D54), coral red corner (#E85D4A), warm cream (#FAF7F2).
@@ -118,10 +119,12 @@ type desktopApp struct {
 	cancel context.CancelFunc
 
 	// UI state (main thread only)
-	win         *mygo.Window
-	tray        *mygo.Tray
-	msgHandle   ui.Handle
-	logoBitmap  *ui.Bitmap
+	win              *mygo.Window
+	tray             *mygo.Tray
+	msgHandle        ui.Handle
+	timelineScroll   ui.ScrollState
+	needScrollBottom bool
+	logoBitmap       *ui.Bitmap
 	quitting    bool
 	self        tsclient.Peer
 	tsErr       string
@@ -179,8 +182,9 @@ func main() {
 		snd:        sender.New(*portFlag),
 		ctx:        ctx,
 		cancel:     cancel,
-		logoBitmap: logoBmp,
-		unread:     map[string]int{},
+		logoBitmap:       logoBmp,
+		needScrollBottom: true,
+		unread:           map[string]int{},
 		statusText: "正在连接本机 Tailscale…",
 	}
 
@@ -320,6 +324,9 @@ func (a *desktopApp) onEvent(ev events.Event) {
 	if len(a.history) > 500 {
 		a.history = a.history[len(a.history)-500:]
 	}
+	if ev.Peer == a.selected {
+		a.needScrollBottom = true
+	}
 	if ev.Dir == events.In {
 		if ev.Peer != a.selected || !a.win.IsVisible() {
 			a.unread[ev.Peer]++
@@ -338,6 +345,7 @@ func (a *desktopApp) onEvent(ev events.Event) {
 			mygo.RunOnMain(func() {
 				a.selected = ev.Peer
 				a.unread[ev.Peer] = 0
+				a.needScrollBottom = true
 				a.showWindow()
 				a.win.Invalidate()
 			})
@@ -427,6 +435,7 @@ func (a *desktopApp) refreshPeersAsync() {
 			a.peers = items
 			if a.selected == "" && len(items) > 0 {
 				a.selected = items[0].Name
+				a.needScrollBottom = true
 			}
 			if strings.HasPrefix(a.statusText, "正在连接") || strings.HasPrefix(a.statusText, "Tailscale 未就绪") {
 				a.statusText = "已就绪 · 监听端口 " + fmt.Sprint(a.port)
@@ -739,6 +748,7 @@ func (a *desktopApp) view(c *ui.Context) {
 						if row.Clicked() {
 							a.selected = p.Name
 							a.unread[p.Name] = 0
+							a.needScrollBottom = true
 						}
 						row.Children(func() {
 							ui.Box(c).Width(9).Height(9).Radius(5).Background(peerDotColor(p))
@@ -811,7 +821,11 @@ func (a *desktopApp) view(c *ui.Context) {
 			ui.Divider(c)
 
 			// Timeline
-			ui.Scroll(c.Key("timeline-" + a.selected)).Grow(1).FillWidth().Children(func() {
+			if a.needScrollBottom {
+				a.timelineScroll.Y = math.MaxFloat32
+				a.needScrollBottom = false
+			}
+			ui.Scroll(c.Key("timeline-" + a.selected)).TrackScroll(&a.timelineScroll).Grow(1).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Padding(16, 18).Gap(10).Children(func() {
 					if !hasPeer {
 						ui.Box(c).FillWidth().Padding(48, 16).Center().Children(func() {
