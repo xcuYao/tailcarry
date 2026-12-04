@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"flag"
@@ -30,7 +31,54 @@ var appIconPNG []byte
 //go:embed icon-tray.png
 var trayIconPNG []byte
 
-var version = "0.2.0"
+var version = "0.3.0"
+
+// Brand palette derived from the tsdrop pigeon icon:
+// warm taupe brown (#A6896F / #8B6D54), coral red corner (#E85D4A), warm cream (#FAF7F2).
+type brandPalette struct {
+	primary     ui.Color // main accent (send button, out bubbles, active borders)
+	primaryDark ui.Color // hover/pressed accent
+	primaryText ui.Color // text/icon on primary
+	soft        ui.Color // subtle warm tint for active peer / hover
+	coral       ui.Color // unread badge & danger accent
+	sidebarBg   ui.Color
+	mainBg      ui.Color
+	cardBg      ui.Color
+	border      ui.Color
+	text        ui.Color
+	muted       ui.Color
+}
+
+func paletteFor(dark bool) brandPalette {
+	if dark {
+		return brandPalette{
+			primary:     ui.Hex("#A6896F"),
+			primaryDark: ui.Hex("#B89B82"),
+			primaryText: ui.Hex("#1A1614"),
+			soft:        ui.Hex("#2A2420"),
+			coral:       ui.Hex("#E85D4A"),
+			sidebarBg:   ui.Hex("#1B1816"),
+			mainBg:      ui.Hex("#141210"),
+			cardBg:      ui.Hex("#231F1C"),
+			border:      ui.Hex("#332D28"),
+			text:        ui.Hex("#F2ECE6"),
+			muted:       ui.Hex("#9E9287"),
+		}
+	}
+	return brandPalette{
+		primary:     ui.Hex("#8B6D54"),
+		primaryDark: ui.Hex("#755A44"),
+		primaryText: ui.Hex("#FFFFFF"),
+		soft:        ui.Hex("#F3ECE4"),
+		coral:       ui.Hex("#E85D4A"),
+		sidebarBg:   ui.Hex("#FAF7F2"),
+		mainBg:      ui.Hex("#FFFFFF"),
+		cardBg:      ui.Hex("#F8F4EF"),
+		border:      ui.Hex("#E8DFD5"),
+		text:        ui.Hex("#2D241E"),
+		muted:       ui.Hex("#8A7B6E"),
+	}
+}
 
 type peerItem struct {
 	tsclient.Peer
@@ -45,8 +93,18 @@ type transferState struct {
 	Total    int64
 }
 
+// pendingAttachment is a pasted image or chosen/dropped file staged in the composer.
+type pendingAttachment struct {
+	ID      string
+	Name    string
+	Path    string     // non-empty for local files
+	Data    []byte     // non-empty for clipboard images
+	Size    int64
+	IsImage bool
+	Thumb   *ui.Bitmap // decoded thumbnail for image previews
+}
+
 type desktopApp struct {
-	// Configuration & backend services
 	inbox   string
 	port    int
 	allow   string
@@ -59,22 +117,24 @@ type desktopApp struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	// UI state (read/written on the main thread only)
-	win        *mygo.Window
-	tray       *mygo.Tray
-	msgHandle  ui.Handle
-	quitting   bool
-	self       tsclient.Peer
-	tsErr      string
-	peers      []peerItem
-	selected   string
-	history    []events.Event
-	unread     map[string]int
-	transfers  []*transferState
-	draft      string
-	statusText string
-	sendingMsg bool
-	refreshing bool
+	// UI state (main thread only)
+	win         *mygo.Window
+	tray        *mygo.Tray
+	msgHandle   ui.Handle
+	logoBitmap  *ui.Bitmap
+	quitting    bool
+	self        tsclient.Peer
+	tsErr       string
+	peers       []peerItem
+	selected    string
+	history     []events.Event
+	unread      map[string]int
+	transfers   []*transferState
+	attachments []*pendingAttachment
+	draft       string
+	statusText  string
+	sending     bool
+	refreshing  bool
 }
 
 func defaultInbox() string {
@@ -108,6 +168,7 @@ func main() {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	logoBmp, _ := ui.DecodeBitmapScaled(appIconPNG, 64)
 	app := &desktopApp{
 		inbox:      absInbox,
 		port:       *portFlag,
@@ -118,6 +179,7 @@ func main() {
 		snd:        sender.New(*portFlag),
 		ctx:        ctx,
 		cancel:     cancel,
+		logoBitmap: logoBmp,
 		unread:     map[string]int{},
 		statusText: "正在连接本机 Tailscale…",
 	}
@@ -160,15 +222,14 @@ func (a *desktopApp) onReady() {
 	_ = mygo.App.Dock.SetIcon(appIconPNG)
 	a.win = mygo.NewWindow(mygo.WindowOptions{
 		Title:     "tsdrop",
-		Width:     940,
-		Height:    640,
+		Width:     960,
+		Height:    660,
 		MinWidth:  720,
 		MinHeight: 480,
 		Content:   ui.View(a.view),
 	})
 	a.win.Center()
 
-	// Closing the window hides it to the system tray so receiving stays active.
 	a.win.OnClose(func(e *mygo.CloseEvent) {
 		if !a.quitting {
 			e.PreventDefault()
@@ -271,6 +332,7 @@ func (a *desktopApp) onEvent(ev events.Event) {
 		n := mygo.NewNotification(mygo.NotificationOptions{
 			Title: "tsdrop · " + ev.Peer,
 			Body:  summary,
+			Image: appIconPNG,
 		})
 		n.OnClick(func() {
 			mygo.RunOnMain(func() {
@@ -383,125 +445,194 @@ func (a *desktopApp) selectedPeer() (peerItem, bool) {
 	return peerItem{}, false
 }
 
-func (a *desktopApp) sendMessage() {
-	peer, ok := a.selectedPeer()
-	text := strings.TrimSpace(a.draft)
-	if !ok || text == "" || a.sendingMsg {
-		return
-	}
-	a.sendingMsg = true
-	a.statusText = "正在发送消息给 " + peer.Name + "…"
-	a.invalidate()
-
-	go func(target tsclient.Peer, body string) {
-		_, err := a.snd.SendMessage(a.ctx, target, body)
-		if err == nil {
-			_, _ = a.evLog.Add(events.Event{
-				Dir: events.Out, Kind: events.KindMessage,
-				Peer: target.Name, PeerOS: target.OS, Text: body,
-			})
-		}
-		mygo.RunOnMain(func() {
-			a.sendingMsg = false
-			if err != nil {
-				a.statusText = "发送消息失败：" + err.Error()
-			} else {
-				a.draft = ""
-				a.statusText = "已发送消息给 " + target.Name
-			}
+// handleClipboardPaste checks clipboard for files or images and stages them as
+// attachments. Returns true if it consumed the paste (image/file), false to
+// let normal text paste proceed.
+func (a *desktopApp) handleClipboardPaste() bool {
+	if paths, err := mygo.Clipboard.ReadFiles(); err == nil && len(paths) > 0 {
+		added := a.stageFilePaths(paths)
+		if added > 0 {
+			a.statusText = fmt.Sprintf("已粘贴 %d 个文件到待发送列表", added)
 			a.invalidate()
+			return true
+		}
+	}
+	if imgBytes := mygo.Clipboard.ReadImage(); len(imgBytes) > 0 {
+		thumb, _ := ui.DecodeBitmapScaled(imgBytes, 112)
+		name := fmt.Sprintf("image-%s.png", time.Now().Format("20060102-150405"))
+		a.attachments = append(a.attachments, &pendingAttachment{
+			ID:      events.NewID(),
+			Name:    name,
+			Data:    imgBytes,
+			Size:    int64(len(imgBytes)),
+			IsImage: true,
+			Thumb:   thumb,
 		})
-	}(peer.Peer, text)
+		a.statusText = fmt.Sprintf("已粘贴剪贴板图片 %s (%s)，按回车或点发送即可传输", name, fmtBytes(int64(len(imgBytes))))
+		a.invalidate()
+		return true
+	}
+	return false
 }
 
-func (a *desktopApp) pickAndSendFiles() {
+func (a *desktopApp) stageFilePaths(paths []string) int {
+	added := 0
+	for _, p := range paths {
+		st, err := os.Stat(p)
+		if err != nil || st.IsDir() {
+			continue
+		}
+		att := &pendingAttachment{
+			ID:      events.NewID(),
+			Name:    filepath.Base(p),
+			Path:    p,
+			Size:    st.Size(),
+			IsImage: isImageExt(p),
+		}
+		if att.IsImage && st.Size() <= 25<<20 {
+			if raw, err := os.ReadFile(p); err == nil {
+				att.Thumb, _ = ui.DecodeBitmapScaled(raw, 112)
+			}
+		}
+		a.attachments = append(a.attachments, att)
+		added++
+	}
+	return added
+}
+
+func (a *desktopApp) removeAttachment(id string) {
+	next := a.attachments[:0]
+	for _, att := range a.attachments {
+		if att.ID != id {
+			next = append(next, att)
+		}
+	}
+	a.attachments = next
+}
+
+func (a *desktopApp) pickFiles() {
 	peer, ok := a.selectedPeer()
 	if !ok {
 		a.statusText = "请先在左侧选择一台目标设备"
 		a.invalidate()
 		return
 	}
-	go func(target tsclient.Peer) {
+	go func(targetName string) {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent:   a.win,
-			Title:    "选择要发送给 " + target.Name + " 的文件",
+			Title:    "选择要发送给 " + targetName + " 的文件",
 			Multiple: true,
 		})
 		if err != nil || len(paths) == 0 {
 			return
 		}
-		a.sendFiles(target, paths)
-	}(peer.Peer)
+		mygo.RunOnMain(func() {
+			if n := a.stageFilePaths(paths); n > 0 {
+				a.statusText = fmt.Sprintf("已添加 %d 个文件，按回车或点发送按钮传输", n)
+				a.msgHandle.Focus()
+				a.invalidate()
+			}
+		})
+	}(peer.Name)
 }
 
-func (a *desktopApp) sendFiles(target tsclient.Peer, paths []string) {
-	go func() {
-		for _, p := range paths {
-			st, err := os.Stat(p)
-			if err != nil {
-				mygo.RunOnMain(func() {
-					a.statusText = fmt.Sprintf("无法读取 %s：%v", filepath.Base(p), err)
-					a.invalidate()
-				})
-				continue
+// sendComposer sends any staged attachments and/or text message.
+func (a *desktopApp) sendComposer() {
+	peer, ok := a.selectedPeer()
+	if !ok || a.sending {
+		return
+	}
+	text := strings.TrimSpace(a.draft)
+	atts := a.attachments
+	if text == "" && len(atts) == 0 {
+		return
+	}
+
+	a.sending = true
+	a.draft = ""
+	a.attachments = nil
+	a.statusText = "正在发送给 " + peer.Name + "…"
+	a.invalidate()
+
+	go func(target tsclient.Peer, body string, files []*pendingAttachment) {
+		var errs []string
+		for _, att := range files {
+			if err := a.sendOneAttachment(target, att); err != nil {
+				errs = append(errs, fmt.Sprintf("%s: %v", att.Name, err))
 			}
-			if st.IsDir() {
-				mygo.RunOnMain(func() {
-					a.statusText = fmt.Sprintf("暂不支持直接发送文件夹：%s", filepath.Base(p))
-					a.invalidate()
-				})
-				continue
-			}
-
-			trID := events.NewID()
-			name := filepath.Base(p)
-			total := st.Size()
-			mygo.RunOnMain(func() {
-				a.transfers = append(a.transfers, &transferState{
-					ID: trID, Peer: target.Name, FileName: name, Total: total,
-				})
-				a.statusText = fmt.Sprintf("正在发送 %s 给 %s…", name, target.Name)
-				a.invalidate()
-			})
-
-			saved, err := a.snd.SendFile(a.ctx, target, p, func(sent, tot int64) {
-				mygo.RunOnMain(func() {
-					for _, tr := range a.transfers {
-						if tr.ID == trID {
-							tr.Sent = sent
-							tr.Total = tot
-							break
-						}
-					}
-					a.invalidate()
-				})
-			})
-
-			if err == nil {
-				_, _ = a.evLog.Add(events.Event{
-					Dir: events.Out, Kind: events.KindFile,
-					Peer: target.Name, PeerOS: target.OS,
-					FileName: name, SavedAs: saved.Name, Size: saved.Size, SHA256: saved.SHA256,
-				})
-			}
-
-			mygo.RunOnMain(func() {
-				next := a.transfers[:0]
-				for _, tr := range a.transfers {
-					if tr.ID != trID {
-						next = append(next, tr)
-					}
-				}
-				a.transfers = next
-				if err != nil {
-					a.statusText = fmt.Sprintf("发送 %s 失败：%v", name, err)
-				} else {
-					a.statusText = fmt.Sprintf("已发送 %s (%s) 给 %s", name, fmtBytes(saved.Size), target.Name)
-				}
-				a.invalidate()
-			})
 		}
-	}()
+		if body != "" {
+			if _, err := a.snd.SendMessage(a.ctx, target, body); err != nil {
+				errs = append(errs, "消息: "+err.Error())
+			} else {
+				_, _ = a.evLog.Add(events.Event{
+					Dir: events.Out, Kind: events.KindMessage,
+					Peer: target.Name, PeerOS: target.OS, Text: body,
+				})
+			}
+		}
+		mygo.RunOnMain(func() {
+			a.sending = false
+			if len(errs) > 0 {
+				a.statusText = "部分发送失败：" + strings.Join(errs, "；")
+			} else {
+				a.statusText = "已发送给 " + target.Name
+			}
+			a.invalidate()
+		})
+	}(peer.Peer, text, atts)
+}
+
+func (a *desktopApp) sendOneAttachment(target tsclient.Peer, att *pendingAttachment) error {
+	trID := events.NewID()
+	mygo.RunOnMain(func() {
+		a.transfers = append(a.transfers, &transferState{
+			ID: trID, Peer: target.Name, FileName: att.Name, Total: att.Size,
+		})
+		a.invalidate()
+	})
+	defer mygo.RunOnMain(func() {
+		next := a.transfers[:0]
+		for _, tr := range a.transfers {
+			if tr.ID != trID {
+				next = append(next, tr)
+			}
+		}
+		a.transfers = next
+		a.invalidate()
+	})
+
+	prog := func(sent, tot int64) {
+		mygo.RunOnMain(func() {
+			for _, tr := range a.transfers {
+				if tr.ID == trID {
+					tr.Sent = sent
+					tr.Total = tot
+					break
+				}
+			}
+			a.invalidate()
+		})
+	}
+
+	var (
+		saved peerapi.Saved
+		err   error
+	)
+	if len(att.Data) > 0 {
+		saved, err = a.snd.SendStream(a.ctx, target, att.Name, bytes.NewReader(att.Data), int64(len(att.Data)), prog)
+	} else {
+		saved, err = a.snd.SendFile(a.ctx, target, att.Path, prog)
+	}
+	if err != nil {
+		return err
+	}
+	_, _ = a.evLog.Add(events.Event{
+		Dir: events.Out, Kind: events.KindFile,
+		Peer: target.Name, PeerOS: target.OS,
+		FileName: att.Name, SavedAs: saved.Name, Size: saved.Size, SHA256: saved.SHA256,
+	})
+	return nil
 }
 
 func (a *desktopApp) invalidate() {
@@ -518,50 +649,74 @@ func (a *desktopApp) view(c *ui.Context) {
 	if c.Shortcut(ui.Cmd, ui.KeyR) {
 		a.refreshPeersAsync()
 	}
-
-	t := c.Theme()
-	sidebarBg := t.Surface
-	if !t.Dark {
-		sidebarBg = ui.Hex("#f2f4f8")
+	// Allow Cmd/Ctrl+V anywhere in the window to paste clipboard images/files.
+	if c.Shortcut(ui.Cmd, ui.KeyV) {
+		a.handleClipboardPaste()
 	}
 
-	ui.Row(c).Fill().Background(t.Background).Children(func() {
+	pal := paletteFor(c.Theme().Dark)
+
+	ui.Row(c).Fill().Background(pal.mainBg).Children(func() {
 		// Left sidebar
-		ui.Column(c).Width(256).FillHeight().Background(sidebarBg).BorderEndWidth(1).BorderColor(t.Border).Children(func() {
-			// Brand header
-			ui.Column(c).Padding(14, 14, 10, 14).Gap(4).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-					ui.Text(c, "tsdrop").FontSize(17).Bold()
-					ui.Spacer(c)
-					ui.Text(c, "v"+version).FontSize(11).TextColor(t.TextMuted)
-				})
-				selfLine := "正在连接 Tailscale…"
-				if a.tsErr != "" {
-					selfLine = "Tailscale 未就绪"
-				} else if a.self.Name != "" {
-					ip, _ := a.self.PrimaryIP()
-					selfLine = fmt.Sprintf("%s · %s", a.self.Name, ip)
+		ui.Column(c).Width(258).FillHeight().Background(pal.sidebarBg).BorderEndWidth(1).BorderColor(pal.border).Children(func() {
+			// Brand header with pigeon logo
+			ui.Row(c).Padding(14, 14, 10, 14).Gap(10).AlignItems(ui.Center).Children(func() {
+				if a.logoBitmap != nil {
+					ui.Image(c, a.logoBitmap).Width(34).Height(34).Radius(8)
 				}
-				ui.Text(c, selfLine).FontSize(11).TextColor(t.TextMuted)
+				ui.Column(c).Grow(1).Gap(2).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "tsdrop").FontSize(16).Bold().TextColor(pal.text)
+						ui.Spacer(c)
+						ui.Text(c, "v"+version).FontSize(10).TextColor(pal.muted)
+					})
+					selfLine := "正在连接 Tailscale…"
+					if a.tsErr != "" {
+						selfLine = "Tailscale 未就绪"
+					} else if a.self.Name != "" {
+						ip, _ := a.self.PrimaryIP()
+						selfLine = fmt.Sprintf("%s · %s", a.self.Name, ip)
+					}
+					ui.Text(c, selfLine).FontSize(11).TextColor(pal.muted)
+				})
 			})
 
-			// Sidebar action buttons
+			// Sidebar action buttons with Lucide icons
 			ui.Row(c).Padding(0, 12, 10, 12).Gap(8).Children(func() {
-				refreshLbl := "刷新设备"
-				if a.refreshing {
-					refreshLbl = "刷新中…"
+				refreshBtn := ui.Row(c.Key("refresh")).Grow(1).Padding(6, 10).Radius(8).Gap(6).
+					AlignItems(ui.Center).Justify(ui.Center).Border(1, pal.border).Background(pal.mainBg)
+				if refreshBtn.Hovered() && !a.refreshing {
+					refreshBtn.Background(pal.soft)
 				}
-				if ui.Button(c.Key("refresh"), refreshLbl).Grow(1).Disabled(a.refreshing).Clicked() {
+				if refreshBtn.Clicked() && !a.refreshing {
 					a.refreshPeersAsync()
 				}
-				if ui.Button(c.Key("inbox"), "收件箱").Grow(1).Clicked() {
+				refreshBtn.Children(func() {
+					ui.Icon(c, iconRefresh).Width(14).Height(14).TextColor(pal.primary)
+					lbl := "刷新设备"
+					if a.refreshing {
+						lbl = "刷新中…"
+					}
+					ui.Text(c, lbl).FontSize(12).TextColor(pal.text)
+				})
+
+				inboxBtn := ui.Row(c.Key("inbox")).Grow(1).Padding(6, 10).Radius(8).Gap(6).
+					AlignItems(ui.Center).Justify(ui.Center).Border(1, pal.border).Background(pal.mainBg)
+				if inboxBtn.Hovered() {
+					inboxBtn.Background(pal.soft)
+				}
+				if inboxBtn.Clicked() {
 					_ = mygo.Shell.OpenPath(a.inbox)
 				}
+				inboxBtn.Children(func() {
+					ui.Icon(c, iconFolder).Width(14).Height(14).TextColor(pal.primary)
+					ui.Text(c, "收件箱").FontSize(12).TextColor(pal.text)
+				})
 			})
 
 			ui.Divider(c)
 			ui.Box(c).Padding(10, 14, 4, 14).Children(func() {
-				ui.Text(c, "TAILNET 设备").FontSize(11).Bold().TextColor(t.TextMuted)
+				ui.Text(c, "TAILNET 设备").FontSize(11).Bold().TextColor(pal.muted)
 			})
 
 			// Peer list
@@ -569,17 +724,17 @@ func (a *desktopApp) view(c *ui.Context) {
 				ui.Column(c).FillWidth().Padding(4, 8, 8, 8).Gap(3).Children(func() {
 					if len(a.peers) == 0 {
 						ui.Box(c).Padding(16).Children(func() {
-							ui.Text(c, "暂无其他设备").FontSize(12).TextColor(t.TextMuted)
+							ui.Text(c, "暂无其他设备").FontSize(12).TextColor(pal.muted)
 						})
 					}
 					for _, p := range a.peers {
 						p := p
 						active := p.Name == a.selected
-						row := ui.Row(c.Key("peer-" + p.Name)).FillWidth().Padding(9, 10).Radius(8).Gap(9).AlignItems(ui.Center)
+						row := ui.Row(c.Key("peer-" + p.Name)).FillWidth().Padding(9, 10).Radius(9).Gap(9).AlignItems(ui.Center)
 						if active {
-							row.Background(t.Background).Border(1, t.Border)
+							row.Background(pal.mainBg).Border(1, pal.primary.Alpha(0.45))
 						} else if row.Hovered() {
-							row.Background(t.SurfaceHover)
+							row.Background(pal.soft)
 						}
 						if row.Clicked() {
 							a.selected = p.Name
@@ -588,12 +743,12 @@ func (a *desktopApp) view(c *ui.Context) {
 						row.Children(func() {
 							ui.Box(c).Width(9).Height(9).Radius(5).Background(peerDotColor(p))
 							ui.Column(c).Grow(1).Gap(2).Children(func() {
-								ui.Text(c, p.Name).FontSize(13).Bold()
+								ui.Text(c, p.Name).FontSize(13).Bold().TextColor(pal.text)
 								ip, _ := p.PrimaryIP()
-								ui.Text(c, fmt.Sprintf("%s · %s", p.OS, ip)).FontSize(11).TextColor(t.TextMuted)
+								ui.Text(c, fmt.Sprintf("%s · %s", p.OS, ip)).FontSize(11).TextColor(pal.muted)
 							})
 							if n := a.unread[p.Name]; n > 0 {
-								ui.Box(c).Padding(2, 7).Radius(10).Background(ui.Hex("#dc2626")).Children(func() {
+								ui.Box(c).Padding(2, 7).Radius(10).Background(pal.coral).Children(func() {
 									ui.Textf(c, "%d", n).FontSize(11).Bold().TextColor(ui.Hex("#ffffff"))
 								})
 							}
@@ -605,33 +760,50 @@ func (a *desktopApp) view(c *ui.Context) {
 			ui.Divider(c)
 			ui.Column(c).Padding(8, 12).Gap(4).Children(func() {
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					legendDot(c, ui.Hex("#16a34a"), "就绪", t.TextMuted)
-					legendDot(c, ui.Hex("#d97706"), "未装", t.TextMuted)
-					legendDot(c, ui.Hex("#94a3b8"), "离线", t.TextMuted)
+					legendDot(c, ui.Hex("#16a34a"), "就绪", pal.muted)
+					legendDot(c, ui.Hex("#d97706"), "未装", pal.muted)
+					legendDot(c, ui.Hex("#94a3b8"), "离线", pal.muted)
 				})
-				ui.Text(c, a.inbox).FontSize(10).TextColor(t.TextMuted)
+				ui.Text(c, a.inbox).FontSize(10).TextColor(pal.muted)
 			})
 		})
 
-		// Right main pane
-		ui.Column(c).Grow(1).FillHeight().Children(func() {
+		// Right main pane (entire pane accepts file drag & drop)
+		dropOpts := transfer.DropOptions{
+			Formats:    []transfer.Format{transfer.FileList},
+			Operations: transfer.Copy,
+		}
+		mainPane := ui.Column(c.Key("main-drop")).Grow(1).FillHeight().Background(pal.mainBg)
+		if _, over := ui.DataDragOver(mainPane, dropOpts); over {
+			mainPane.Border(2, pal.primary).Background(pal.soft.Alpha(0.5))
+		}
+		if drop, ok := ui.DropData(mainPane, dropOpts); ok {
+			if paths, err := drop.Data.Files(); err == nil && len(paths) > 0 {
+				if n := a.stageFilePaths(paths); n > 0 {
+					a.statusText = fmt.Sprintf("已拖入 %d 个文件，按回车或点发送即可传输", n)
+					a.msgHandle.Focus()
+				}
+			}
+		}
+
+		mainPane.Children(func() {
 			peer, hasPeer := a.selectedPeer()
 
 			// Header
 			ui.Row(c).FillWidth().Padding(14, 18).AlignItems(ui.Center).Gap(10).Children(func() {
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
 					if hasPeer {
-						ui.Text(c, peer.Name).FontSize(16).Bold()
+						ui.Text(c, peer.Name).FontSize(16).Bold().TextColor(pal.text)
 						ip, _ := peer.PrimaryIP()
-						ui.Text(c, fmt.Sprintf("%s · %s · %s", peer.OS, ip, peer.DNSName)).FontSize(11).TextColor(t.TextMuted)
+						ui.Text(c, fmt.Sprintf("%s · %s · %s", peer.OS, ip, peer.DNSName)).FontSize(11).TextColor(pal.muted)
 					} else {
-						ui.Text(c, "请选择左侧设备").FontSize(16).Bold()
-						ui.Text(c, "同一 Tailnet 内点对点加密传输文件与消息").FontSize(11).TextColor(t.TextMuted)
+						ui.Text(c, "请选择左侧设备").FontSize(16).Bold().TextColor(pal.text)
+						ui.Text(c, "同一 Tailnet 内点对点加密传输文件与消息").FontSize(11).TextColor(pal.muted)
 					}
 				})
 				if hasPeer {
 					lbl, col := peerBadge(peer)
-					ui.Box(c).Padding(4, 10).Radius(12).Background(col.Alpha(0.15)).Children(func() {
+					ui.Box(c).Padding(4, 10).Radius(12).Background(col.Alpha(0.14)).Children(func() {
 						ui.Text(c, lbl).FontSize(11).Bold().TextColor(col)
 					})
 				}
@@ -642,8 +814,8 @@ func (a *desktopApp) view(c *ui.Context) {
 			ui.Scroll(c.Key("timeline-" + a.selected)).Grow(1).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Padding(16, 18).Gap(10).Children(func() {
 					if !hasPeer {
-						ui.Box(c).FillWidth().Padding(40, 16).Center().Children(func() {
-							ui.Text(c, "从左侧选择一台设备，即可发送文字消息或拖拽文件。").TextColor(t.TextMuted)
+						ui.Box(c).FillWidth().Padding(48, 16).Center().Children(func() {
+							ui.Text(c, "从左侧选择一台设备，即可发送消息、粘贴截图或拖拽文件。").TextColor(pal.muted)
 						})
 						return
 					}
@@ -653,11 +825,11 @@ func (a *desktopApp) view(c *ui.Context) {
 							continue
 						}
 						count++
-						a.renderEventBubble(c, ev, t)
+						a.renderEventBubble(c, ev, pal)
 					}
 					if count == 0 {
-						ui.Box(c).FillWidth().Padding(40, 16).Center().Children(func() {
-							ui.Textf(c, "暂无与 %s 的收发记录", peer.Name).TextColor(t.TextMuted)
+						ui.Box(c).FillWidth().Padding(48, 16).Center().Children(func() {
+							ui.Textf(c, "暂无与 %s 的收发记录，支持直接拖入文件或 Ctrl/Cmd+V 粘贴截图", peer.Name).TextColor(pal.muted)
 						})
 					}
 				})
@@ -666,7 +838,7 @@ func (a *desktopApp) view(c *ui.Context) {
 			// Active file transfers
 			if len(a.transfers) > 0 {
 				ui.Divider(c)
-				ui.Column(c).FillWidth().Padding(8, 18).Gap(6).Background(sidebarBg).Children(func() {
+				ui.Column(c).FillWidth().Padding(8, 18).Gap(6).Background(pal.sidebarBg).Children(func() {
 					for _, tr := range a.transfers {
 						pct := 0.0
 						if tr.Total > 0 {
@@ -674,9 +846,9 @@ func (a *desktopApp) view(c *ui.Context) {
 						}
 						ui.Column(c).FillWidth().Gap(4).Children(func() {
 							ui.Row(c).FillWidth().Children(func() {
-								ui.Textf(c, "发送给 %s：%s", tr.Peer, tr.FileName).FontSize(12)
+								ui.Textf(c, "发送给 %s：%s", tr.Peer, tr.FileName).FontSize(12).TextColor(pal.text)
 								ui.Spacer(c)
-								ui.Textf(c, "%s / %s (%.0f%%)", fmtBytes(tr.Sent), fmtBytes(tr.Total), pct*100).FontSize(11).TextColor(t.TextMuted)
+								ui.Textf(c, "%s / %s (%.0f%%)", fmtBytes(tr.Sent), fmtBytes(tr.Total), pct*100).FontSize(11).TextColor(pal.muted)
 							})
 							ui.Progress(c.Key("prog-"+tr.ID), pct).FillWidth()
 						})
@@ -684,83 +856,146 @@ func (a *desktopApp) view(c *ui.Context) {
 				})
 			}
 
-			ui.Divider(c)
-
-			// Composer (Drop zone + Message input)
-			ui.Column(c).FillWidth().Padding(12, 18, 10, 18).Gap(10).Children(func() {
-				dropOpts := transfer.DropOptions{
-					Formats:    []transfer.Format{transfer.FileList},
-					Operations: transfer.Copy,
-				}
-				zone := ui.Row(c.Key("dropzone")).FillWidth().Padding(10, 14).Radius(8).Border(1.5, t.Border).AlignItems(ui.Center).Gap(10)
-				if _, over := ui.DataDragOver(zone, dropOpts); over {
-					zone.Border(2, t.Accent).Background(t.Accent.Alpha(0.1))
-				}
-				zone.Children(func() {
-					ui.Text(c, "将文件拖拽到这里直接发送，或点击右侧选择文件").FontSize(12).TextColor(t.TextMuted).Grow(1)
-					if ui.Button(c.Key("pick-file"), "选择文件").Disabled(!hasPeer).Clicked() {
-						a.pickAndSendFiles()
+			// Modern chat composer box (AGY-style: attachment tray + [+] input [Send])
+			ui.Column(c).FillWidth().Padding(10, 18, 10, 18).Gap(8).Children(func() {
+				ui.Column(c).FillWidth().Radius(14).Border(1.5, pal.border).Background(pal.cardBg).Padding(8, 10).Gap(8).Children(func() {
+					// Staged attachments preview strip
+					if len(a.attachments) > 0 {
+						ui.ScrollHorizontal(c.Key("att-strip")).FillWidth().Children(func() {
+							ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+								for _, att := range a.attachments {
+									att := att
+									a.renderAttachmentChip(c, att, pal)
+								}
+							})
+						})
 					}
-				})
-				if drop, ok := ui.DropData(zone, dropOpts); ok {
-					if paths, err := drop.Data.Files(); err == nil && len(paths) > 0 {
+
+					// Input row: [ + ] [ TextInput ] [ Send ]
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						// Left "+" button for picking files
+						plusBtn := ui.Box(c.Key("pick-file")).Width(34).Height(34).Radius(10).Center()
 						if hasPeer {
-							a.sendFiles(peer.Peer, paths)
-						} else {
-							a.statusText = "请先选择一台目标设备再拖拽文件"
+							if plusBtn.Hovered() {
+								plusBtn.Background(pal.soft)
+							}
+							if plusBtn.Clicked() {
+								a.pickFiles()
+							}
 						}
-					}
-				}
+						plusBtn.Children(func() {
+							col := pal.primary
+							if !hasPeer {
+								col = pal.muted.Alpha(0.5)
+							}
+							ui.Icon(c, iconPlus).Width(18).Height(18).TextColor(col)
+						})
 
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					inp := ui.TextInput(c.Key("msg-input"), &a.draft).
-						Grow(1).
-						Bind(&a.msgHandle).
-						Disabled(!hasPeer).
-						Placeholder("输入消息…（回车发送）")
-					if inp.Submitted() {
-						a.sendMessage()
-					}
-					if ui.PrimaryButton(c.Key("send-btn"), "发送").
-						Width(76).
-						Disabled(!hasPeer || strings.TrimSpace(a.draft) == "" || a.sendingMsg).
-						Clicked() {
-						a.sendMessage()
-					}
+						// Text input with clipboard image/file paste support
+						inp := ui.TextInput(c.Key("msg-input"), &a.draft).
+							Grow(1).
+							Bind(&a.msgHandle).
+							Disabled(!hasPeer).
+							Placeholder("输入消息、拖入文件，或 Ctrl/Cmd+V 粘贴截图…").
+							OnPaste(func(_ string) bool {
+								return a.handleClipboardPaste()
+							})
+						if inp.Submitted() {
+							a.sendComposer()
+						}
+
+						// Right send icon button in brand primary color
+						canSend := hasPeer && !a.sending && (strings.TrimSpace(a.draft) != "" || len(a.attachments) > 0)
+						sendBtn := ui.Box(c.Key("send-btn")).Width(36).Height(34).Radius(10).Center()
+						if canSend {
+							bg := pal.primary
+							if sendBtn.Hovered() {
+								bg = pal.primaryDark
+							}
+							sendBtn.Background(bg)
+							if sendBtn.Clicked() {
+								a.sendComposer()
+							}
+						} else {
+							sendBtn.Background(pal.border)
+						}
+						sendBtn.Children(func() {
+							icCol := pal.primaryText
+							if !canSend {
+								icCol = pal.muted
+							}
+							ui.Icon(c, iconSend).Width(16).Height(16).TextColor(icCol)
+						})
+					})
 				})
 			})
 
 			// Footer status bar
-			ui.Row(c).FillWidth().Padding(5, 18, 8, 18).Background(sidebarBg).Children(func() {
-				ui.Text(c, a.statusText).FontSize(11).TextColor(t.TextMuted).Grow(1)
-				ui.Text(c, "关闭窗口将隐藏到托盘").FontSize(11).TextColor(t.TextMuted)
+			ui.Row(c).FillWidth().Padding(5, 18, 8, 18).Background(pal.sidebarBg).Children(func() {
+				ui.Text(c, a.statusText).FontSize(11).TextColor(pal.muted).Grow(1)
+				ui.Text(c, "关闭窗口将隐藏到托盘").FontSize(11).TextColor(pal.muted)
 			})
 		})
 	})
 }
 
-func (a *desktopApp) renderEventBubble(c *ui.Context, ev events.Event, t *ui.Theme) {
+func (a *desktopApp) renderAttachmentChip(c *ui.Context, att *pendingAttachment, pal brandPalette) {
+	ui.Row(c.Key("att-"+att.ID)).Padding(6, 8).Radius(10).Gap(8).
+		AlignItems(ui.Center).Background(pal.mainBg).Border(1, pal.border).Children(func() {
+		if att.Thumb != nil {
+			ui.Image(c, att.Thumb).Width(42).Height(42).Radius(6)
+		} else {
+			ic := iconFile
+			if att.IsImage {
+				ic = iconImage
+			}
+			ui.Box(c).Width(36).Height(36).Radius(8).Background(pal.soft).Center().Children(func() {
+				ui.Icon(c, ic).Width(18).Height(18).TextColor(pal.primary)
+			})
+		}
+		ui.Column(c).MaxWidth(150).Gap(2).Children(func() {
+			ui.Text(c, att.Name).FontSize(12).Bold().TextColor(pal.text)
+			ui.Text(c, fmtBytes(att.Size)).FontSize(10).TextColor(pal.muted)
+		})
+		rm := ui.Box(c.Key("rm-"+att.ID)).Width(22).Height(22).Radius(11).Center()
+		if rm.Hovered() {
+			rm.Background(pal.coral.Alpha(0.15))
+		}
+		if rm.Clicked() {
+			a.removeAttachment(att.ID)
+		}
+		rm.Children(func() {
+			col := pal.muted
+			if rm.Hovered() {
+				col = pal.coral
+			}
+			ui.Icon(c, iconX).Width(13).Height(13).TextColor(col)
+		})
+	})
+}
+
+func (a *desktopApp) renderEventBubble(c *ui.Context, ev events.Event, pal brandPalette) {
 	isOut := ev.Dir == events.Out
 	align := ui.Start
-	bg := t.Surface
-	fg := t.Text
-	metaColor := t.TextMuted
+	bg := pal.cardBg
+	fg := pal.text
+	metaColor := pal.muted
 	if isOut {
 		align = ui.End
-		bg = t.Accent
-		fg = t.AccentText
-		metaColor = t.AccentText.Alpha(0.8)
+		bg = pal.primary
+		fg = pal.primaryText
+		metaColor = pal.primaryText.Alpha(0.82)
 	}
 
 	ui.Column(c.Key("ev-" + ev.ID)).FillWidth().AlignItems(align).Gap(3).Children(func() {
 		bubble := ui.Column(c.Key("bub-" + ev.ID)).
 			MaxWidthPercent(74).
 			Padding(10, 14).
-			Radius(10).
+			Radius(12).
 			Background(bg).
 			Gap(4)
 		if !isOut {
-			bubble.Border(1, t.Border)
+			bubble.Border(1, pal.border)
 		}
 
 		if ev.Kind == events.KindFile {
@@ -768,8 +1003,15 @@ func (a *desktopApp) renderEventBubble(c *ui.Context, ev events.Event, t *ui.The
 			if name == "" {
 				name = ev.FileName
 			}
+			ic := iconFile
+			if isImageExt(name) {
+				ic = iconImage
+			}
 			bubble.Children(func() {
-				ui.Text(c, "📄 "+name).FontSize(13).Bold().TextColor(fg).Wrap()
+				ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, ic).Width(16).Height(16).TextColor(fg)
+					ui.Text(c, name).FontSize(13).Bold().TextColor(fg).Wrap()
+				})
 				var parts []string
 				parts = append(parts, fmtBytes(ev.Size))
 				if len(ev.SHA256) >= 8 {
@@ -797,8 +1039,16 @@ func (a *desktopApp) renderEventBubble(c *ui.Context, ev events.Event, t *ui.The
 			}
 		}
 
-		ui.Text(c, ev.Time.Local().Format("15:04:05")).FontSize(10).TextColor(t.TextMuted)
+		ui.Text(c, ev.Time.Local().Format("15:04:05")).FontSize(10).TextColor(pal.muted)
 	})
+}
+
+func isImageExt(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp":
+		return true
+	}
+	return false
 }
 
 func legendDot(c *ui.Context, col ui.Color, label string, textCol ui.Color) {
