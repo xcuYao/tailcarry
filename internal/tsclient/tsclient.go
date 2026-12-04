@@ -1,0 +1,339 @@
+// Package tsclient talks to the locally installed Tailscale through its CLI.
+// tsdrop never bundles Tailscale; it only shells out to `tailscale status`
+// and `tailscale whois`.
+package tsclient
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"os/exec"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Peer describes a device in the tailnet.
+type Peer struct {
+	Name     string       `json:"name"`     // short MagicDNS label, e.g. "my-nas"
+	DNSName  string       `json:"dnsName"`  // full MagicDNS name without trailing dot
+	HostName string       `json:"hostName"` // OS hostname as reported by the device
+	IPs      []netip.Addr `json:"ips"`
+	OS       string       `json:"os"`
+	Online   bool         `json:"online"`
+	Tags     []string     `json:"tags,omitempty"`
+	Login    string       `json:"login"` // owner login name, "tagged-devices" for tagged nodes
+	Self     bool         `json:"self"`
+}
+
+// PrimaryIP returns the first IPv4 Tailscale address, or the first address.
+func (p Peer) PrimaryIP() (netip.Addr, bool) {
+	for _, ip := range p.IPs {
+		if ip.Is4() {
+			return ip, true
+		}
+	}
+	if len(p.IPs) > 0 {
+		return p.IPs[0], true
+	}
+	return netip.Addr{}, false
+}
+
+// Client is the subset of Tailscale functionality tsdrop needs.
+type Client interface {
+	Self(ctx context.Context) (Peer, error)
+	Peers(ctx context.Context) ([]Peer, error) // all peers, excluding self
+	WhoIs(ctx context.Context, ip netip.Addr) (Peer, error)
+}
+
+// ErrNotRunning is returned when Tailscale is installed but not connected.
+var ErrNotRunning = errors.New("tailscale is not running or not logged in")
+
+// FindCLI locates the tailscale CLI binary.
+func FindCLI() (string, error) {
+	if p := os.Getenv("TSDROP_TAILSCALE"); p != "" {
+		return p, nil
+	}
+	if p, err := exec.LookPath("tailscale"); err == nil {
+		return p, nil
+	}
+	var candidates []string
+	switch runtime.GOOS {
+	case "darwin":
+		candidates = []string{
+			"/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+			"/usr/local/bin/tailscale",
+			"/opt/homebrew/bin/tailscale",
+		}
+	case "windows":
+		pf := os.Getenv("ProgramFiles")
+		if pf == "" {
+			pf = `C:\Program Files`
+		}
+		candidates = []string{pf + `\Tailscale\tailscale.exe`}
+	default:
+		candidates = []string{"/usr/bin/tailscale", "/usr/local/bin/tailscale", "/usr/sbin/tailscale"}
+	}
+	for _, c := range candidates {
+		if st, err := os.Stat(c); err == nil && !st.IsDir() {
+			return c, nil
+		}
+	}
+	return "", errors.New("tailscale CLI not found: install Tailscale, or set TSDROP_TAILSCALE to the tailscale binary path")
+}
+
+// CLI implements Client by invoking the tailscale binary.
+type CLI struct {
+	Path string
+
+	mu    sync.Mutex
+	whois map[netip.Addr]whoisEntry
+}
+
+type whoisEntry struct {
+	peer    Peer
+	err     error
+	expires time.Time
+}
+
+// NewCLI finds the tailscale binary and returns a client for it.
+func NewCLI() (*CLI, error) {
+	p, err := FindCLI()
+	if err != nil {
+		return nil, err
+	}
+	return &CLI{Path: p, whois: map[netip.Addr]whoisEntry{}}, nil
+}
+
+func (c *CLI) run(ctx context.Context, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, c.Path, args...)
+	hideWindow(cmd)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = strings.TrimSpace(stdout.String())
+		}
+		return nil, fmt.Errorf("tailscale %s: %v: %s", strings.Join(args, " "), err, msg)
+	}
+	return stdout.Bytes(), nil
+}
+
+type statusJSON struct {
+	BackendState string                 `json:"BackendState"`
+	Self         *peerStatus            `json:"Self"`
+	Peer         map[string]*peerStatus `json:"Peer"`
+	User         map[string]struct {
+		LoginName string `json:"LoginName"`
+	} `json:"User"`
+}
+
+type peerStatus struct {
+	HostName     string   `json:"HostName"`
+	DNSName      string   `json:"DNSName"`
+	OS           string   `json:"OS"`
+	TailscaleIPs []string `json:"TailscaleIPs"`
+	Online       bool     `json:"Online"`
+	UserID       int64    `json:"UserID"`
+	Tags         []string `json:"Tags"`
+}
+
+func (c *CLI) status(ctx context.Context) (*statusJSON, error) {
+	out, err := c.run(ctx, "status", "--json")
+	if err != nil {
+		return nil, err
+	}
+	var st statusJSON
+	if err := json.Unmarshal(out, &st); err != nil {
+		return nil, fmt.Errorf("parse tailscale status: %w", err)
+	}
+	if st.BackendState != "Running" || st.Self == nil {
+		return nil, fmt.Errorf("%w (state: %s)", ErrNotRunning, st.BackendState)
+	}
+	return &st, nil
+}
+
+func (st *statusJSON) toPeer(ps *peerStatus, self bool) Peer {
+	p := Peer{
+		Name:     ShortName(ps.DNSName, ps.HostName),
+		DNSName:  strings.TrimSuffix(ps.DNSName, "."),
+		HostName: ps.HostName,
+		OS:       ps.OS,
+		Online:   ps.Online || self,
+		Tags:     ps.Tags,
+		Self:     self,
+	}
+	if u, ok := st.User[strconv.FormatInt(ps.UserID, 10)]; ok {
+		p.Login = u.LoginName
+	}
+	if len(ps.Tags) > 0 {
+		p.Login = "tagged-devices"
+	}
+	for _, s := range ps.TailscaleIPs {
+		if ip, err := netip.ParseAddr(s); err == nil {
+			p.IPs = append(p.IPs, ip)
+		}
+	}
+	return p
+}
+
+// Self returns this device.
+func (c *CLI) Self(ctx context.Context) (Peer, error) {
+	st, err := c.status(ctx)
+	if err != nil {
+		return Peer{}, err
+	}
+	return st.toPeer(st.Self, true), nil
+}
+
+// Peers returns all other devices in the tailnet.
+func (c *CLI) Peers(ctx context.Context) ([]Peer, error) {
+	st, err := c.status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	peers := make([]Peer, 0, len(st.Peer))
+	for _, ps := range st.Peer {
+		peers = append(peers, st.toPeer(ps, false))
+	}
+	return peers, nil
+}
+
+type whoisJSON struct {
+	Node struct {
+		Name      string   `json:"Name"`
+		Addresses []string `json:"Addresses"`
+		Tags      []string `json:"Tags"`
+		Online    *bool    `json:"Online"`
+		Hostinfo  struct {
+			OS       string `json:"OS"`
+			Hostname string `json:"Hostname"`
+		} `json:"Hostinfo"`
+	} `json:"Node"`
+	UserProfile struct {
+		LoginName string `json:"LoginName"`
+	} `json:"UserProfile"`
+}
+
+// WhoIs identifies the tailnet device owning ip. Results are cached briefly.
+func (c *CLI) WhoIs(ctx context.Context, ip netip.Addr) (Peer, error) {
+	now := time.Now()
+	c.mu.Lock()
+	if e, ok := c.whois[ip]; ok && now.Before(e.expires) {
+		c.mu.Unlock()
+		return e.peer, e.err
+	}
+	c.mu.Unlock()
+
+	p, err := c.whoisUncached(ctx, ip)
+	ttl := 60 * time.Second
+	if err != nil {
+		ttl = 5 * time.Second
+	}
+	c.mu.Lock()
+	c.whois[ip] = whoisEntry{peer: p, err: err, expires: now.Add(ttl)}
+	c.mu.Unlock()
+	return p, err
+}
+
+func (c *CLI) whoisUncached(ctx context.Context, ip netip.Addr) (Peer, error) {
+	out, err := c.run(ctx, "whois", "--json", ip.String())
+	if err != nil {
+		return Peer{}, err
+	}
+	var w whoisJSON
+	if err := json.Unmarshal(out, &w); err != nil {
+		return Peer{}, fmt.Errorf("parse tailscale whois: %w", err)
+	}
+	if w.Node.Name == "" {
+		return Peer{}, fmt.Errorf("whois %s: unknown node", ip)
+	}
+	p := Peer{
+		Name:     ShortName(w.Node.Name, w.Node.Hostinfo.Hostname),
+		DNSName:  strings.TrimSuffix(w.Node.Name, "."),
+		HostName: w.Node.Hostinfo.Hostname,
+		OS:       w.Node.Hostinfo.OS,
+		Online:   w.Node.Online == nil || *w.Node.Online,
+		Tags:     w.Node.Tags,
+		Login:    w.UserProfile.LoginName,
+	}
+	for _, a := range w.Node.Addresses {
+		if pfx, err := netip.ParsePrefix(a); err == nil {
+			p.IPs = append(p.IPs, pfx.Addr())
+		}
+	}
+	return p, nil
+}
+
+// ShortName returns the first label of a MagicDNS name, falling back to a
+// lowercased hostname.
+func ShortName(dnsName, hostName string) string {
+	if n := strings.TrimSuffix(dnsName, "."); n != "" {
+		if i := strings.IndexByte(n, '.'); i > 0 {
+			return strings.ToLower(n[:i])
+		}
+		return strings.ToLower(n)
+	}
+	return strings.ToLower(hostName)
+}
+
+var (
+	cgnat  = netip.MustParsePrefix("100.64.0.0/10")
+	tsULA  = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
+)
+
+// IsTailscaleAddr reports whether ip is in Tailscale's address ranges.
+func IsTailscaleAddr(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return cgnat.Contains(ip) || tsULA.Contains(ip)
+}
+
+// Find resolves a user-supplied peer reference (short name, MagicDNS name,
+// OS hostname or Tailscale IP) against a list of peers.
+func Find(peers []Peer, query string) (Peer, error) {
+	q := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(query), "."))
+	if q == "" {
+		return Peer{}, errors.New("empty peer name")
+	}
+	if ip, err := netip.ParseAddr(q); err == nil {
+		for _, p := range peers {
+			for _, pip := range p.IPs {
+				if pip == ip.Unmap() {
+					return p, nil
+				}
+			}
+		}
+		return Peer{}, fmt.Errorf("no tailnet device has IP %s", q)
+	}
+	var matches []Peer
+	for _, p := range peers {
+		if p.Name == q || strings.ToLower(p.DNSName) == q || strings.ToLower(p.HostName) == q {
+			return p, nil
+		}
+		if strings.HasPrefix(p.Name, q) {
+			matches = append(matches, p)
+		}
+	}
+	switch len(matches) {
+	case 1:
+		return matches[0], nil
+	case 0:
+		return Peer{}, fmt.Errorf("no tailnet device named %q (try `tsdrop peers`)", query)
+	default:
+		names := make([]string, len(matches))
+		for i, m := range matches {
+			names[i] = m.Name
+		}
+		return Peer{}, fmt.Errorf("%q is ambiguous: %s", query, strings.Join(names, ", "))
+	}
+}

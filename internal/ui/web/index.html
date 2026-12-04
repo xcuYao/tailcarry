@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>tsdrop — Tailscale 局域互传</title>
+  <link rel="stylesheet" href="/style.css" />
+  <script>window.__TSDROP_TOKEN__ = "{{TSDROP_TOKEN}}";</script>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-title">
+          <span class="logo">⚡</span>
+          <span>tsdrop</span>
+          <span id="version" class="version"></span>
+        </div>
+        <div id="self-info" class="self-info">正在连接本机 Tailscale…</div>
+      </div>
+
+      <div class="sidebar-actions">
+        <button id="btn-refresh" class="btn btn-sm" title="刷新设备列表">刷新设备</button>
+        <button id="btn-inbox" class="btn btn-sm" title="打开收件目录">打开收件箱</button>
+      </div>
+
+      <div class="peer-section-title">Tailnet 设备</div>
+      <div id="peer-list" class="peer-list"></div>
+
+      <div class="sidebar-footer">
+        <div class="legend">
+          <span><i class="dot ready"></i>就绪</span>
+          <span><i class="dot online"></i>未运行 tsdrop</span>
+          <span><i class="dot offline"></i>离线</span>
+        </div>
+        <div id="inbox-path" class="inbox-path" title=""></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="chat-header">
+        <div>
+          <h2 id="peer-title">请选择左侧设备</h2>
+          <div id="peer-sub" class="peer-sub">同一 Tailnet 内点对点加密传输文件与消息</div>
+        </div>
+        <div id="peer-status-badge" class="badge hidden"></div>
+      </header>
+
+      <section id="timeline" class="timeline">
+        <div class="empty-state">从左侧选择一台设备，即可发送文字消息或拖拽文件。</div>
+      </section>
+
+      <section id="transfers" class="transfers hidden"></section>
+
+      <footer class="composer">
+        <div id="dropzone" class="dropzone" tabindex="0">
+          <span>拖拽文件到这里发送，或 <button id="btn-pick" type="button" class="link-btn">选择文件</button></span>
+          <input id="file-input" type="file" multiple hidden />
+        </div>
+        <form id="msg-form" class="msg-form">
+          <textarea id="msg-input" rows="2" placeholder="输入消息…（Enter 发送，Shift+Enter 换行）" disabled></textarea>
+          <button id="btn-send" type="submit" class="btn btn-primary" disabled>发送</button>
+        </form>
+      </footer>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

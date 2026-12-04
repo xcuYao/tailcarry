@@ -1,0 +1,16 @@
+# OS files
+.DS_Store
+Thumbs.db
+
+# Build artifacts
+/tsdrop
+/tsdrop-desktop
+/dist/
+*.exe
+*.zip
+*.app/
+*.dmg
+
+# Local runtime/test outputs
+.tsdrop/
+messages.log
