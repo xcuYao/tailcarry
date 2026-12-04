@@ -88,6 +88,7 @@ jobs:
           (cd release-assets && sha256sum tsdrop-* > checksums.txt)
           ls -lh release-assets/
           gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
             release-assets/tsdrop-* \
             release-assets/checksums.txt \
             --title "$GITHUB_REF_NAME" \
