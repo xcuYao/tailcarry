@@ -49,3 +49,21 @@ func TestFind(t *testing.T) {
 		t.Fatal("expected not found error")
 	}
 }
+
+func TestParsePingLine(t *testing.T) {
+	r1, ok := ParsePingLine("pong from my-nas (100.64.0.12) via 198.51.100.10:25574 in 34ms")
+	if !ok || !r1.Direct || r1.Endpoint != "198.51.100.10:25574" || r1.Latency.Milliseconds() != 34 {
+		t.Fatalf("direct v4 parse failed: %+v ok=%v", r1, ok)
+	}
+	r2, ok := ParsePingLine("pong from win-pc (100.64.0.11) via [2001:db8::1]:41641 in 4ms")
+	if !ok || !r2.Direct || r2.Endpoint != "[2001:db8::1]:41641" || r2.Latency.Milliseconds() != 4 {
+		t.Fatalf("direct v6 parse failed: %+v ok=%v", r2, ok)
+	}
+	r3, ok := ParsePingLine("pong from srv (100.64.0.13) via DERP(hkg) in 58.5ms")
+	if !ok || r3.Direct || r3.Relay != "hkg" || r3.Latency.Microseconds() != 58500 {
+		t.Fatalf("derp parse failed: %+v ok=%v", r3, ok)
+	}
+	if _, ok := ParsePingLine("timed out waiting for pong"); ok {
+		t.Fatal("expected timeout line not to parse")
+	}
+}

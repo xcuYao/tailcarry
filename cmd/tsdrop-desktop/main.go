@@ -20,6 +20,7 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
+	"tsdrop/internal/config"
 	"tsdrop/internal/events"
 	"tsdrop/internal/peerapi"
 	"tsdrop/internal/sender"
@@ -33,7 +34,7 @@ var appIconPNG []byte
 //go:embed icon-tray.png
 var trayIconPNG []byte
 
-var version = "0.4.0"
+var version = "0.5.0"
 
 // Brand palette derived from the tsdrop pigeon icon:
 // warm taupe brown (#A6896F / #8B6D54), coral red corner (#E85D4A), warm cream (#FAF7F2).
@@ -87,6 +88,16 @@ type peerItem struct {
 	Ready bool
 }
 
+type pingState struct {
+	Loading  bool
+	Done     bool
+	Latency  time.Duration
+	Direct   bool
+	Relay    string
+	Endpoint string
+	Err      string
+}
+
 type transferState struct {
 	ID       string
 	Peer     string
@@ -112,12 +123,14 @@ type desktopApp struct {
 	allow   string
 	maxSize int64
 
-	ts     tsclient.Client
-	store  *peerapi.Store
-	evLog  *events.Log
-	snd    *sender.Client
-	ctx    context.Context
-	cancel context.CancelFunc
+	ts        tsclient.Client
+	peerSrv   *peerapi.Server
+	store     *peerapi.Store
+	evLog     *events.Log
+	stopWatch context.CancelFunc
+	snd       *sender.Client
+	ctx       context.Context
+	cancel    context.CancelFunc
 
 	// UI state (main thread only)
 	win              *mygo.Window
@@ -126,17 +139,22 @@ type desktopApp struct {
 	timelineScroll   ui.ScrollState
 	needScrollBottom bool
 	logoBitmap       *ui.Bitmap
-	quitting    bool
-	self        tsclient.Peer
-	tsErr       string
-	peers       []peerItem
-	selected    string
-	history     []events.Event
-	unread      map[string]int
-	transfers   []*transferState
-	attachments []*pendingAttachment
-	draft       string
-	statusText  string
+	quitting         bool
+	showSettings     bool
+	onlineCollapsed  bool
+	offlineCollapsed bool
+	self             tsclient.Peer
+	tsErr            string
+	peers            []peerItem
+	pingResults      map[string]pingState
+	pingingAll       bool
+	selected         string
+	history          []events.Event
+	unread           map[string]int
+	transfers        []*transferState
+	attachments      []*pendingAttachment
+	draft            string
+	statusText       string
 	sending          bool
 	refreshing       bool
 	checkingUpdate   bool
@@ -158,12 +176,20 @@ func defaultInbox() string {
 
 func main() {
 	updater.CleanupOld()
-	inboxFlag := flag.String("inbox", defaultInbox(), "directory to save received files and messages")
+	inboxFlag := flag.String("inbox", "", "directory to save received files and messages")
 	portFlag := flag.Int("port", peerapi.DefaultPort, "TCP port to listen on Tailscale IPs")
 	allowFlag := flag.String("allow", "", "comma-separated allowlist of peer names, tags, logins, or IPs")
 	flag.Parse()
 
-	absInbox, err := filepath.Abs(*inboxFlag)
+	chosenInbox := *inboxFlag
+	if chosenInbox == "" {
+		if cfg, err := config.Load(); err == nil && cfg.Inbox != "" {
+			chosenInbox = cfg.Inbox
+		} else {
+			chosenInbox = defaultInbox()
+		}
+	}
+	absInbox, err := filepath.Abs(chosenInbox)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -179,19 +205,21 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	logoBmp, _ := ui.DecodeBitmapScaled(appIconPNG, 64)
 	app := &desktopApp{
-		inbox:      absInbox,
-		port:       *portFlag,
-		allow:      *allowFlag,
-		maxSize:    20 << 30,
-		store:      st,
-		evLog:      evLog,
-		snd:        sender.New(*portFlag),
-		ctx:        ctx,
-		cancel:     cancel,
+		inbox:            absInbox,
+		port:             *portFlag,
+		allow:            *allowFlag,
+		maxSize:          20 << 30,
+		store:            st,
+		evLog:            evLog,
+		snd:              sender.New(*portFlag),
+		ctx:              ctx,
+		cancel:           cancel,
 		logoBitmap:       logoBmp,
 		needScrollBottom: true,
+		offlineCollapsed: true,
+		pingResults:      map[string]pingState{},
 		unread:           map[string]int{},
-		statusText: "正在连接本机 Tailscale…",
+		statusText:       "正在连接本机 Tailscale…",
 	}
 
 	if items, err := evLog.Recent("", 300); err == nil {
@@ -204,7 +232,7 @@ func main() {
 		app.statusText = "未找到 Tailscale：" + err.Error()
 	} else {
 		app.ts = ts
-		peerSrv := &peerapi.Server{
+		app.peerSrv = &peerapi.Server{
 			TS:      ts,
 			Store:   st,
 			Events:  evLog,
@@ -212,7 +240,7 @@ func main() {
 			Version: version,
 		}
 		go func() {
-			_ = peerSrv.ListenAndServe(ctx, *portFlag)
+			_ = app.peerSrv.ListenAndServe(ctx, *portFlag)
 		}()
 	}
 
@@ -248,7 +276,7 @@ func (a *desktopApp) onReady() {
 	})
 
 	a.setupTray()
-	go a.watchEvents()
+	a.startEventWatcher()
 	go a.periodicRefresh()
 	go func() {
 		select {
@@ -275,6 +303,11 @@ func (a *desktopApp) setupTray() {
 	menu := mygo.NewMenu([]*mygo.MenuItem{
 		{Label: "显示 tsdrop 窗口", Click: func(*mygo.MenuItem, *mygo.Window) { a.showWindow() }},
 		{Label: "打开收件箱", Click: func(*mygo.MenuItem, *mygo.Window) { _ = mygo.Shell.OpenPath(a.inbox) }},
+		{Label: "设置", Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.showSettings = true
+			a.showWindow()
+			a.invalidate()
+		}},
 		{Label: "检查更新", Click: func(*mygo.MenuItem, *mygo.Window) { a.showWindow(); a.checkUpdateAsync(false) }},
 		mygo.Separator(),
 		{Label: "退出 tsdrop", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
@@ -311,22 +344,30 @@ func (a *desktopApp) showWindow() {
 	a.win.Focus()
 }
 
-func (a *desktopApp) watchEvents() {
-	ch, unsub := a.evLog.Subscribe()
-	defer unsub()
-	for {
-		select {
-		case <-a.ctx.Done():
-			return
-		case ev, ok := <-ch:
-			if !ok {
-				return
-			}
-			mygo.RunOnMain(func() {
-				a.onEvent(ev)
-			})
-		}
+func (a *desktopApp) startEventWatcher() {
+	if a.stopWatch != nil {
+		a.stopWatch()
 	}
+	wctx, wcancel := context.WithCancel(a.ctx)
+	a.stopWatch = wcancel
+	evLog := a.evLog
+	go func() {
+		ch, unsub := evLog.Subscribe()
+		defer unsub()
+		for {
+			select {
+			case <-wctx.Done():
+				return
+			case ev, ok := <-ch:
+				if !ok {
+					return
+				}
+				mygo.RunOnMain(func() {
+					a.onEvent(ev)
+				})
+			}
+		}
+	}()
 }
 
 func (a *desktopApp) onEvent(ev events.Event) {
@@ -725,6 +766,97 @@ func (a *desktopApp) applyUpdateAsync() {
 	}()
 }
 
+func (a *desktopApp) pingOneAsync(p peerItem) {
+	if a.ts == nil || !p.Online {
+		return
+	}
+	ip, ok := p.PrimaryIP()
+	if !ok {
+		return
+	}
+	a.pingResults[p.Name] = pingState{Loading: true}
+	a.statusText = fmt.Sprintf("正在测速 %s (%s)…", p.Name, ip)
+	a.invalidate()
+
+	go func(name string, targetIP tsclient.Peer) {
+		addr, _ := targetIP.PrimaryIP()
+		res, err := a.ts.Ping(a.ctx, addr)
+		mygo.RunOnMain(func() {
+			if err != nil {
+				a.pingResults[name] = pingState{Done: true, Err: err.Error()}
+				a.statusText = fmt.Sprintf("测速 %s 失败：%v", name, err)
+			} else {
+				a.pingResults[name] = pingState{
+					Done:     true,
+					Latency:  res.Latency,
+					Direct:   res.Direct,
+					Relay:    res.Relay,
+					Endpoint: res.Endpoint,
+				}
+				a.statusText = fmt.Sprintf("%s 测速完成：%s", name, formatPingLong(a.pingResults[name]))
+			}
+			a.invalidate()
+		})
+	}(p.Name, p.Peer)
+}
+
+func (a *desktopApp) pingAllOnlineAsync() {
+	if a.ts == nil || a.pingingAll {
+		return
+	}
+	var targets []peerItem
+	for _, p := range a.peers {
+		if p.Online {
+			targets = append(targets, p)
+			a.pingResults[p.Name] = pingState{Loading: true}
+		}
+	}
+	if len(targets) == 0 {
+		a.statusText = "没有可测速的在线设备"
+		a.invalidate()
+		return
+	}
+	a.pingingAll = true
+	a.statusText = fmt.Sprintf("正在并发测速 %d 台在线设备…", len(targets))
+	a.invalidate()
+
+	go func() {
+		var wg sync.WaitGroup
+		for _, t := range targets {
+			t := t
+			ip, ok := t.PrimaryIP()
+			if !ok {
+				continue
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				res, err := a.ts.Ping(a.ctx, ip)
+				mygo.RunOnMain(func() {
+					if err != nil {
+						a.pingResults[t.Name] = pingState{Done: true, Err: err.Error()}
+					} else {
+						a.pingResults[t.Name] = pingState{
+							Done:     true,
+							Latency:  res.Latency,
+							Direct:   res.Direct,
+							Relay:    res.Relay,
+							Endpoint: res.Endpoint,
+						}
+					}
+					a.invalidate()
+				})
+			}()
+		}
+		wg.Wait()
+		mygo.RunOnMain(func() {
+			a.pingingAll = false
+			a.statusText = fmt.Sprintf("已完成 %d 台在线设备测速", len(targets))
+			a.invalidate()
+		})
+	}()
+}
+
 func (a *desktopApp) invalidate() {
 	if a.win != nil {
 		a.win.Invalidate()
@@ -798,13 +930,14 @@ func (a *desktopApp) view(c *ui.Context) {
 						ip, _ := a.self.PrimaryIP()
 						selfLine = fmt.Sprintf("%s · %s", a.self.Name, ip)
 					}
-					ui.Text(c, selfLine).FontSize(11).TextColor(pal.muted)
+					selfTxt := ui.Text(c.Key("self-line"), selfLine).FontSize(11).TextColor(pal.muted).Selectable()
+					a.attachSelectCopyMenu(selfTxt, selfLine, nil)
 				})
 			})
 
-			// Sidebar action buttons with Lucide icons
-			ui.Row(c).Padding(0, 12, 10, 12).Gap(8).Children(func() {
-				refreshBtn := ui.Row(c.Key("refresh")).Grow(1).Padding(6, 10).Radius(8).Gap(6).
+			// Sidebar action buttons: Refresh / Speed Test / Inbox
+			ui.Row(c).Padding(0, 12, 10, 12).Gap(6).Children(func() {
+				refreshBtn := ui.Row(c.Key("refresh")).Grow(1).Padding(6, 6).Radius(8).Gap(4).
 					AlignItems(ui.Center).Justify(ui.Center).Border(1, pal.border).Background(pal.mainBg)
 				if refreshBtn.Hovered() && !a.refreshing {
 					refreshBtn.Background(pal.soft)
@@ -813,15 +946,32 @@ func (a *desktopApp) view(c *ui.Context) {
 					a.refreshPeersAsync()
 				}
 				refreshBtn.Children(func() {
-					ui.Icon(c, iconRefresh).Width(14).Height(14).TextColor(pal.primary)
-					lbl := "刷新设备"
+					ui.Icon(c, iconRefresh).Width(13).Height(13).TextColor(pal.primary)
+					lbl := "刷新"
 					if a.refreshing {
-						lbl = "刷新中…"
+						lbl = "刷新中"
 					}
-					ui.Text(c, lbl).FontSize(12).TextColor(pal.text)
+					ui.Text(c, lbl).FontSize(11).TextColor(pal.text)
 				})
 
-				inboxBtn := ui.Row(c.Key("inbox")).Grow(1).Padding(6, 10).Radius(8).Gap(6).
+				pingBtn := ui.Row(c.Key("ping-all")).Grow(1).Padding(6, 6).Radius(8).Gap(4).
+					AlignItems(ui.Center).Justify(ui.Center).Border(1, pal.border).Background(pal.mainBg)
+				if pingBtn.Hovered() && !a.pingingAll {
+					pingBtn.Background(pal.soft)
+				}
+				if pingBtn.Clicked() && !a.pingingAll {
+					a.pingAllOnlineAsync()
+				}
+				pingBtn.Children(func() {
+					ui.Icon(c, iconGauge).Width(13).Height(13).TextColor(pal.primary)
+					lbl := "测速"
+					if a.pingingAll {
+						lbl = "测速中"
+					}
+					ui.Text(c, lbl).FontSize(11).TextColor(pal.text)
+				})
+
+				inboxBtn := ui.Row(c.Key("inbox")).Grow(1).Padding(6, 6).Radius(8).Gap(4).
 					AlignItems(ui.Center).Justify(ui.Center).Border(1, pal.border).Background(pal.mainBg)
 				if inboxBtn.Hovered() {
 					inboxBtn.Background(pal.soft)
@@ -830,65 +980,72 @@ func (a *desktopApp) view(c *ui.Context) {
 					_ = mygo.Shell.OpenPath(a.inbox)
 				}
 				inboxBtn.Children(func() {
-					ui.Icon(c, iconFolder).Width(14).Height(14).TextColor(pal.primary)
-					ui.Text(c, "收件箱").FontSize(12).TextColor(pal.text)
+					ui.Icon(c, iconFolder).Width(13).Height(13).TextColor(pal.primary)
+					ui.Text(c, "收件箱").FontSize(11).TextColor(pal.text)
 				})
 			})
 
 			ui.Divider(c)
-			ui.Box(c).Padding(10, 14, 4, 14).Children(func() {
-				ui.Text(c, "TAILNET 设备").FontSize(11).Bold().TextColor(pal.muted)
-			})
 
-			// Peer list
+			// Grouped & collapsible peer list: Ready (can transfer) vs Unavailable/Offline
+			var readyPeers, unavailablePeers []peerItem
+			for _, p := range a.peers {
+				if p.Ready {
+					readyPeers = append(readyPeers, p)
+				} else {
+					unavailablePeers = append(unavailablePeers, p)
+				}
+			}
 			ui.Scroll(c.Key("peers-scroll")).Grow(1).FillWidth().Children(func() {
-				ui.Column(c).FillWidth().Padding(4, 8, 8, 8).Gap(3).Children(func() {
+				ui.Column(c).FillWidth().Padding(6, 8, 8, 8).Gap(4).Children(func() {
 					if len(a.peers) == 0 {
 						ui.Box(c).Padding(16).Children(func() {
 							ui.Text(c, "暂无其他设备").FontSize(12).TextColor(pal.muted)
 						})
+						return
 					}
-					for _, p := range a.peers {
-						p := p
-						active := p.Name == a.selected
-						row := ui.Row(c.Key("peer-" + p.Name)).FillWidth().Padding(9, 10).Radius(9).Gap(9).AlignItems(ui.Center)
-						if active {
-							row.Background(pal.mainBg).Border(1, pal.primary.Alpha(0.45))
-						} else if row.Hovered() {
-							row.Background(pal.soft)
-						}
-						if row.Clicked() {
-							a.selected = p.Name
-							a.unread[p.Name] = 0
-							a.needScrollBottom = true
-						}
-						row.Children(func() {
-							ui.Box(c).Width(9).Height(9).Radius(5).Background(peerDotColor(p))
-							ui.Column(c).Grow(1).Gap(2).Children(func() {
-								ui.Text(c, p.Name).FontSize(13).Bold().TextColor(pal.text)
-								ip, _ := p.PrimaryIP()
-								ui.Text(c, fmt.Sprintf("%s · %s", p.OS, ip)).FontSize(11).TextColor(pal.muted)
-							})
-							if n := a.unread[p.Name]; n > 0 {
-								ui.Box(c).Padding(2, 7).Radius(10).Background(pal.coral).Children(func() {
-									ui.Textf(c, "%d", n).FontSize(11).Bold().TextColor(ui.Hex("#ffffff"))
-								})
-							}
-						})
+					a.renderPeerGroup(c, "ready", fmt.Sprintf("可用设备 (%d)", len(readyPeers)), readyPeers, &a.onlineCollapsed, pal)
+					if len(unavailablePeers) > 0 {
+						a.renderPeerGroup(c, "unavailable", fmt.Sprintf("不可用 / 离线 (%d)", len(unavailablePeers)), unavailablePeers, &a.offlineCollapsed, pal)
 					}
 				})
 			})
 
 			ui.Divider(c)
-			ui.Column(c).Padding(8, 12).Gap(4).Children(func() {
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Grow(1).Gap(8).AlignItems(ui.Center).Children(func() {
 					legendDot(c, ui.Hex("#16a34a"), "就绪", pal.muted)
 					legendDot(c, ui.Hex("#d97706"), "未装", pal.muted)
 					legendDot(c, ui.Hex("#94a3b8"), "离线", pal.muted)
 				})
-				ui.Text(c, a.inbox).FontSize(10).TextColor(pal.muted)
+				setBtn := ui.Row(c.Key("open-settings")).Padding(5, 9).Radius(8).Gap(5).AlignItems(ui.Center)
+				if a.showSettings {
+					setBtn.Background(pal.soft).Border(1, pal.primary.Alpha(0.5))
+				} else if setBtn.Hovered() {
+					setBtn.Background(pal.soft)
+				}
+				if setBtn.Clicked() {
+					a.showSettings = !a.showSettings
+				}
+				setBtn.Children(func() {
+					icCol := pal.muted
+					if a.showSettings {
+						icCol = pal.primary
+					}
+					ui.Icon(c, iconSettings).Width(14).Height(14).TextColor(icCol)
+					ui.Text(c, "设置").FontSize(11).Bold().TextColor(pal.text)
+					if a.availableUpdate != nil {
+						ui.Box(c).Width(6).Height(6).Radius(3).Background(pal.coral)
+					}
+				})
 			})
 		})
+
+		// Right pane: either Settings or Chat
+		if a.showSettings {
+			a.renderSettingsPane(c, pal)
+			return
+		}
 
 		// Right main pane (entire pane accepts file drag & drop)
 		dropOpts := transfer.DropOptions{
@@ -915,15 +1072,44 @@ func (a *desktopApp) view(c *ui.Context) {
 			ui.Row(c).FillWidth().Padding(14, 18).AlignItems(ui.Center).Gap(10).Children(func() {
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
 					if hasPeer {
-						ui.Text(c, peer.Name).FontSize(16).Bold().TextColor(pal.text)
+						hdrName := ui.Text(c.Key("hdr-name"), peer.Name).FontSize(16).Bold().TextColor(pal.text).Selectable()
+						a.attachSelectCopyMenu(hdrName, peer.Name, nil)
 						ip, _ := peer.PrimaryIP()
-						ui.Text(c, fmt.Sprintf("%s · %s · %s", peer.OS, ip, peer.DNSName)).FontSize(11).TextColor(pal.muted)
+						sub := fmt.Sprintf("%s · %s", peer.OS, ip)
+						if ps, ok := a.pingResults[peer.Name]; ok && (ps.Done || ps.Loading) {
+							sub += " · " + formatPingLong(ps)
+						} else if peer.CurAddr != "" {
+							sub += " · P2P 直连"
+						} else if peer.Relay != "" {
+							sub += fmt.Sprintf(" · DERP(%s)", peer.Relay)
+						}
+						hdrSub := ui.Text(c.Key("hdr-sub"), sub).FontSize(11).TextColor(pal.muted).Selectable()
+						a.attachSelectCopyMenu(hdrSub, sub, nil)
 					} else {
 						ui.Text(c, "请选择左侧设备").FontSize(16).Bold().TextColor(pal.text)
 						ui.Text(c, "同一 Tailnet 内点对点加密传输文件与消息").FontSize(11).TextColor(pal.muted)
 					}
 				})
 				if hasPeer {
+					if peer.Online {
+						ps := a.pingResults[peer.Name]
+						pBtn := ui.Row(c.Key("ping-one")).Padding(4, 9).Radius(8).Gap(4).
+							AlignItems(ui.Center).Border(1, pal.border).Background(pal.cardBg)
+						if pBtn.Hovered() && !ps.Loading {
+							pBtn.Background(pal.soft)
+						}
+						if pBtn.Clicked() && !ps.Loading {
+							a.pingOneAsync(peer)
+						}
+						pBtn.Children(func() {
+							ui.Icon(c, iconGauge).Width(13).Height(13).TextColor(pal.primary)
+							lbl := "测速"
+							if ps.Loading {
+								lbl = "测速中…"
+							}
+							ui.Text(c, lbl).FontSize(11).TextColor(pal.text)
+						})
+					}
 					lbl, col := peerBadge(peer)
 					ui.Box(c).Padding(4, 10).Radius(12).Background(col.Alpha(0.14)).Children(func() {
 						ui.Text(c, lbl).FontSize(11).Bold().TextColor(col)
@@ -1158,6 +1344,19 @@ func (a *desktopApp) renderEventBubble(c *ui.Context, ev events.Event, pal brand
 			bubble.Border(1, pal.border)
 		}
 
+		// Highlight the whole bubble when its context menu is open (WeChat style).
+		highlightBubble := func() {
+			if isOut {
+				bubble.Background(pal.primaryDark).Border(1, pal.primaryDark)
+			} else {
+				selBg := ui.Hex("#E3DAD0")
+				if c.Theme().Dark {
+					selBg = ui.Hex("#38312B")
+				}
+				bubble.Background(selBg).Border(1, pal.primary.Alpha(0.45))
+			}
+		}
+
 		if ev.Kind == events.KindFile {
 			name := ev.SavedAs
 			if name == "" {
@@ -1167,10 +1366,11 @@ func (a *desktopApp) renderEventBubble(c *ui.Context, ev events.Event, pal brand
 			if isImageExt(name) {
 				ic = iconImage
 			}
+			var fnTxt ui.Element
 			bubble.Children(func() {
 				ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
 					ui.Icon(c, ic).Width(16).Height(16).TextColor(fg)
-					ui.Text(c, name).FontSize(13).Bold().TextColor(fg).Wrap()
+					fnTxt = ui.Text(c.Key("fname-"+ev.ID), name).FontSize(13).Bold().TextColor(fg).Wrap().Selectable()
 				})
 				var parts []string
 				parts = append(parts, fmtBytes(ev.Size))
@@ -1189,14 +1389,39 @@ func (a *desktopApp) renderEventBubble(c *ui.Context, ev events.Event, pal brand
 			if !isOut && ev.SavedAs != "" && bubble.Clicked() {
 				mygo.Shell.ShowItemInFolder(filepath.Join(a.inbox, ev.SavedAs))
 			}
-		} else {
-			bubble.Children(func() {
-				ui.Text(c, ev.Text).FontSize(13).TextColor(fg).Wrap()
+			bubble.ContextMenu(func(m *ui.Menu) {
+				highlightBubble()
+				if !isOut && ev.SavedAs != "" {
+					if m.Item("在文件夹中显示").Chosen() {
+						mygo.Shell.ShowItemInFolder(filepath.Join(a.inbox, ev.SavedAs))
+					}
+					m.Separator()
+				}
+				if m.Item("复制文件名").Shortcut(ui.Cmd, ui.KeyC).Chosen() {
+					mygo.Clipboard.WriteText(name)
+					a.statusText = "已复制文件名"
+				}
 			})
-			if bubble.Clicked() {
-				mygo.Clipboard.WriteText(ev.Text)
-				a.statusText = "已复制消息到剪贴板"
-			}
+			a.attachSelectCopyMenu(fnTxt, name, highlightBubble)
+		} else {
+			var msgTxt ui.Element
+			bubble.Children(func() {
+				msgTxt = ui.Text(c.Key("txt-"+ev.ID), ev.Text).FontSize(13).TextColor(fg).Wrap().Selectable()
+			})
+			a.attachSelectCopyMenu(msgTxt, ev.Text, highlightBubble)
+			// Also attach to the bubble container so right-clicking its padding works too.
+			bubble.ContextMenu(func(m *ui.Menu) {
+				highlightBubble()
+				msgTxt.SetTextSelection(0, len(ev.Text))
+				if m.Item("复制").Shortcut(ui.Cmd, ui.KeyC).Chosen() {
+					mygo.Clipboard.WriteText(ev.Text)
+					a.statusText = "已复制到剪贴板"
+				}
+				m.Separator()
+				if m.Item("全选").Shortcut(ui.Cmd, ui.KeyA).Chosen() {
+					msgTxt.SetTextSelection(0, len(ev.Text))
+				}
+			})
 		}
 
 		ui.Text(c, ev.Time.Local().Format("15:04:05")).FontSize(10).TextColor(pal.muted)
@@ -1249,4 +1474,150 @@ func fmtBytes(n int64) string {
 		exp++
 	}
 	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGTPE"[exp])
+}
+
+func (a *desktopApp) renderPeerGroup(c *ui.Context, key, title string, list []peerItem, collapsed *bool, pal brandPalette) {
+	hdr := ui.Row(c.Key("grp-"+key)).FillWidth().Padding(5, 6).Radius(6).Gap(5).AlignItems(ui.Center)
+	if hdr.Hovered() {
+		hdr.Background(pal.soft)
+	}
+	if hdr.Clicked() {
+		*collapsed = !*collapsed
+	}
+	hdr.Children(func() {
+		chev := iconChevronDown
+		if *collapsed {
+			chev = iconChevronRight
+		}
+		ui.Icon(c, chev).Width(13).Height(13).TextColor(pal.muted)
+		ui.Text(c, title).FontSize(11).Bold().TextColor(pal.muted)
+	})
+	if *collapsed {
+		return
+	}
+	for _, p := range list {
+		p := p
+		active := !a.showSettings && p.Name == a.selected
+		row := ui.Row(c.Key("peer-" + p.Name)).FillWidth().Padding(8, 10).Radius(9).Gap(9).AlignItems(ui.Center)
+		if active {
+			row.Background(pal.mainBg).Border(1, pal.primary.Alpha(0.45))
+		} else if row.Hovered() {
+			row.Background(pal.soft)
+		}
+		if row.Clicked() {
+			a.selected = p.Name
+			a.unread[p.Name] = 0
+			a.showSettings = false
+			a.needScrollBottom = true
+		}
+		row.Children(func() {
+			ui.Box(c).Width(9).Height(9).Radius(5).Background(peerDotColor(p))
+			ui.Column(c).Grow(1).Gap(2).Children(func() {
+				ui.Text(c, p.Name).FontSize(13).Bold().TextColor(pal.text)
+				ip, _ := p.PrimaryIP()
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, ip.String()).FontSize(11).TextColor(pal.muted)
+					if tag, col := peerSpeedTag(p, a.pingResults[p.Name]); tag != "" {
+						ui.Text(c, "· "+tag).FontSize(10).Bold().TextColor(col)
+					}
+				})
+			})
+			if n := a.unread[p.Name]; n > 0 {
+				ui.Box(c).Padding(2, 7).Radius(10).Background(pal.coral).Children(func() {
+					ui.Textf(c, "%d", n).FontSize(11).Bold().TextColor(ui.Hex("#ffffff"))
+				})
+			}
+		})
+	}
+}
+
+func peerSpeedTag(p peerItem, ps pingState) (string, ui.Color) {
+	if !p.Online {
+		return p.OS, ui.Hex("#94a3b8")
+	}
+	if ps.Loading {
+		return "测速中…", ui.Hex("#8A7B6E")
+	}
+	if ps.Done {
+		if ps.Err != "" {
+			return "超时", ui.Hex("#E85D4A")
+		}
+		ms := formatLatency(ps.Latency)
+		if ps.Direct {
+			return ms + " P2P", ui.Hex("#16a34a")
+		}
+		if ps.Relay != "" {
+			return fmt.Sprintf("%s DERP(%s)", ms, ps.Relay), ui.Hex("#d97706")
+		}
+		return ms + " DERP", ui.Hex("#d97706")
+	}
+	if p.CurAddr != "" {
+		return "P2P", ui.Hex("#16a34a")
+	}
+	if p.Relay != "" {
+		return fmt.Sprintf("DERP(%s)", p.Relay), ui.Hex("#d97706")
+	}
+	return p.OS, ui.Hex("#8A7B6E")
+}
+
+func formatPingLong(ps pingState) string {
+	if ps.Loading {
+		return "测速中…"
+	}
+	if ps.Err != "" {
+		return "测速超时"
+	}
+	ms := formatLatency(ps.Latency)
+	if ps.Direct {
+		if ps.Endpoint != "" {
+			return fmt.Sprintf("P2P 直连 (%s) · %s", ps.Endpoint, ms)
+		}
+		return fmt.Sprintf("P2P 直连 · %s", ms)
+	}
+	if ps.Relay != "" {
+		return fmt.Sprintf("DERP 中继 (%s) · %s", ps.Relay, ms)
+	}
+	return fmt.Sprintf("DERP 中继 · %s", ms)
+}
+
+func formatLatency(d time.Duration) string {
+	if d < time.Millisecond {
+		return "<1ms"
+	}
+	return fmt.Sprintf("%dms", d.Round(time.Millisecond).Milliseconds())
+}
+
+// attachSelectCopyMenu auto-selects all text on right-click when nothing is
+// selected, so the Copy action is immediately usable like WeChat.
+func (a *desktopApp) attachSelectCopyMenu(txt ui.Element, fullText string, onOpen func()) {
+	txt.ContextMenu(func(m *ui.Menu) {
+		if onOpen != nil {
+			onOpen()
+		}
+		start, end := txt.TextSelection()
+		wasEmpty := start == end
+		if wasEmpty {
+			txt.SetTextSelection(0, len(fullText))
+		}
+		if m.Item("复制").Shortcut(ui.Cmd, ui.KeyC).Chosen() {
+			toCopy := fullText
+			if !wasEmpty {
+				if parts := txt.SelectedTexts(); len(parts) > 0 {
+					var sb strings.Builder
+					for _, p := range parts {
+						sb.WriteString(p.Text)
+					}
+					if sb.Len() > 0 {
+						toCopy = sb.String()
+					}
+				}
+			}
+			mygo.Clipboard.WriteText(toCopy)
+			a.statusText = "已复制到剪贴板"
+		}
+		m.Separator()
+		if m.Item("全选").Shortcut(ui.Cmd, ui.KeyA).Chosen() {
+			txt.SetTextSelection(0, len(fullText))
+		}
+	})
 }

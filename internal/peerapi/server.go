@@ -49,6 +49,23 @@ type Server struct {
 	// TrustAddr decides whether a remote IP may even be looked up.
 	// Defaults to tsclient.IsTailscaleAddr; tests override it.
 	TrustAddr func(netip.Addr) bool
+
+	mu sync.RWMutex
+}
+
+// SetInbox atomically switches the active Store and Events log at runtime.
+func (s *Server) SetInbox(st *Store, ev *events.Log) {
+	s.mu.Lock()
+	s.Store = st
+	s.Events = ev
+	s.mu.Unlock()
+}
+
+func (s *Server) inbox() (*Store, *events.Log) {
+	s.mu.RLock()
+	st, ev := s.Store, s.Events
+	s.mu.RUnlock()
+	return st, ev
 }
 
 type ctxKey struct{}
@@ -121,7 +138,8 @@ func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "message must be non-empty UTF-8 text up to 64KB")
 		return
 	}
-	ev, err := s.Events.Add(events.Event{
+	_, evLog := s.inbox()
+	ev, err := evLog.Add(events.Event{
 		Dir: events.In, Kind: events.KindMessage, Peer: peer.Name, PeerOS: peer.OS, Text: body.Text,
 	})
 	if err != nil {
@@ -149,13 +167,14 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 	} else if r.ContentLength >= 0 {
 		size = r.ContentLength
 	}
-	if s.Store.MaxSize > 0 && size > s.Store.MaxSize {
+	store, evLog := s.inbox()
+	if store.MaxSize > 0 && size > store.MaxSize {
 		writeErr(w, http.StatusRequestEntityTooLarge, ErrTooLarge.Error())
 		return
 	}
 
 	start := time.Now()
-	saved, err := s.Store.Save(name, r.Body, size, func() string {
+	saved, err := store.Save(name, r.Body, size, func() string {
 		if v := r.Trailer.Get(TrailerSHA256); v != "" {
 			return v
 		}
@@ -178,12 +197,12 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 		// unless they were integrity failures worth surfacing.
 		if status != http.StatusInternalServerError {
 			ev.Error = err.Error()
-			s.Events.Add(ev)
+			evLog.Add(ev)
 		}
 		writeErr(w, status, err.Error())
 		return
 	}
-	if _, err := s.Events.Add(ev); err != nil {
+	if _, err := evLog.Add(ev); err != nil {
 		s.logf("record file: %v", err)
 	}
 	s.logf("file %q from %s saved as %q (%d bytes, %s)", name, peer.Name, saved.Name, saved.Size, time.Since(start).Round(time.Millisecond))

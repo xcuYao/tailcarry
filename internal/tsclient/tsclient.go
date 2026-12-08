@@ -29,7 +29,17 @@ type Peer struct {
 	Online   bool         `json:"online"`
 	Tags     []string     `json:"tags,omitempty"`
 	Login    string       `json:"login"` // owner login name, "tagged-devices" for tagged nodes
+	CurAddr  string       `json:"curAddr,omitempty"`
+	Relay    string       `json:"relay,omitempty"`
 	Self     bool         `json:"self"`
+}
+
+// PingResult holds latency and route info from `tailscale ping`.
+type PingResult struct {
+	Latency  time.Duration `json:"latency"`
+	Direct   bool          `json:"direct"`
+	Relay    string        `json:"relay,omitempty"`
+	Endpoint string        `json:"endpoint,omitempty"`
 }
 
 // PrimaryIP returns the first IPv4 Tailscale address, or the first address.
@@ -50,6 +60,7 @@ type Client interface {
 	Self(ctx context.Context) (Peer, error)
 	Peers(ctx context.Context) ([]Peer, error) // all peers, excluding self
 	WhoIs(ctx context.Context, ip netip.Addr) (Peer, error)
+	Ping(ctx context.Context, ip netip.Addr) (PingResult, error)
 }
 
 // ErrNotRunning is returned when Tailscale is installed but not connected.
@@ -151,6 +162,8 @@ type peerStatus struct {
 	Online       bool     `json:"Online"`
 	UserID       int64    `json:"UserID"`
 	Tags         []string `json:"Tags"`
+	CurAddr      string   `json:"CurAddr"`
+	Relay        string   `json:"Relay"`
 }
 
 func (c *CLI) status(ctx context.Context) (*statusJSON, error) {
@@ -176,6 +189,8 @@ func (st *statusJSON) toPeer(ps *peerStatus, self bool) Peer {
 		OS:       ps.OS,
 		Online:   ps.Online || self,
 		Tags:     ps.Tags,
+		CurAddr:  ps.CurAddr,
+		Relay:    ps.Relay,
 		Self:     self,
 	}
 	if u, ok := st.User[strconv.FormatInt(ps.UserID, 10)]; ok {
@@ -278,6 +293,66 @@ func (c *CLI) whoisUncached(ctx context.Context, ip netip.Addr) (Peer, error) {
 		}
 	}
 	return p, nil
+}
+
+// Ping measures latency and route (P2P direct vs DERP relay) to a peer IP.
+// It sends up to 3 pings and stops as soon as a direct path is established.
+func (c *CLI) Ping(ctx context.Context, ip netip.Addr) (PingResult, error) {
+	out, err := c.run(ctx, "ping", "-c", "3", "--timeout=3s", ip.String())
+	if len(out) == 0 && err != nil {
+		return PingResult{}, err
+	}
+	var (
+		last PingResult
+		ok   bool
+	)
+	for _, line := range strings.Split(string(out), "\n") {
+		if res, parsed := ParsePingLine(line); parsed {
+			last = res
+			ok = true
+		}
+	}
+	if !ok {
+		if err != nil {
+			return PingResult{}, err
+		}
+		return PingResult{}, fmt.Errorf("no pong received from %s", ip)
+	}
+	return last, nil
+}
+
+// ParsePingLine parses a line of `tailscale ping` output, e.g.:
+//
+//	pong from ds920plus (100.97.125.62) via 171.11.1.210:25574 in 34ms
+//	pong from my-server (100.64.0.13) via DERP(hkg) in 58ms
+func ParsePingLine(line string) (PingResult, bool) {
+	line = strings.TrimSpace(line)
+	if !strings.HasPrefix(line, "pong ") {
+		return PingResult{}, false
+	}
+	viaIdx := strings.Index(line, " via ")
+	inIdx := strings.LastIndex(line, " in ")
+	if viaIdx < 0 || inIdx <= viaIdx {
+		return PingResult{}, false
+	}
+	via := strings.TrimSpace(line[viaIdx+5 : inIdx])
+	durStr := strings.TrimSpace(line[inIdx+4:])
+	dur, err := time.ParseDuration(durStr)
+	if err != nil {
+		return PingResult{}, false
+	}
+	if strings.HasPrefix(via, "DERP(") && strings.HasSuffix(via, ")") {
+		return PingResult{
+			Latency: dur,
+			Direct:  false,
+			Relay:   via[5 : len(via)-1],
+		}, true
+	}
+	return PingResult{
+		Latency:  dur,
+		Direct:   true,
+		Endpoint: via,
+	}, true
 }
 
 // ShortName returns the first label of a MagicDNS name, falling back to a

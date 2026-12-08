@@ -30,3 +30,7 @@ func (f *Fake) WhoIs(_ context.Context, ip netip.Addr) (Peer, error) {
 	}
 	return Peer{}, fmt.Errorf("whois %s: unknown node", ip)
 }
+
+func (f *Fake) Ping(_ context.Context, ip netip.Addr) (PingResult, error) {
+	return PingResult{Direct: true, Endpoint: ip.String() + ":41641"}, nil
+}
