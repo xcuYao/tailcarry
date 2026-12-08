@@ -8,7 +8,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -49,21 +48,18 @@ func AssetNameFor(goos, goarch string) (string, error) {
 	return "", fmt.Errorf("auto-update is not supported on %s/%s", goos, goarch)
 }
 
-type ghRelease struct {
-	TagName string `json:"tag_name"`
-	HTMLURL string `json:"html_url"`
-	Assets  []struct {
-		Name               string `json:"name"`
-		BrowserDownloadURL string `json:"browser_download_url"`
-	} `json:"assets"`
-}
-
 // Check queries GitHub Releases for a version newer than currentVersion.
+// It uses the web /releases/latest redirect instead of api.github.com so it
+// never hits GitHub's 60 req/hr unauthenticated IP rate limit (403 Forbidden).
 // Returns (nil, nil) if already up to date.
 func Check(ctx context.Context, repo, currentVersion string) (*Release, error) {
 	if repo == "" {
 		repo = DefaultRepo
 	}
+	return checkFromBase(ctx, "https://github.com/"+repo, currentVersion)
+}
+
+func checkFromBase(ctx context.Context, repoBaseURL, currentVersion string) (*Release, error) {
 	wantAsset, err := AssetNameFor(runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		return nil, err
@@ -71,49 +67,57 @@ func Check(ctx context.Context, repo, currentVersion string) (*Release, error) {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		"https://api.github.com/repos/"+repo+"/releases/latest", nil)
+	noRedirect := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	latestURL := strings.TrimRight(repoBaseURL, "/") + "/releases/latest"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "tsdrop-desktop/"+currentVersion)
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := noRedirect.Do(req)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("github api returned %s", resp.Status)
+	resp.Body.Close()
+
+	var tag string
+	switch resp.StatusCode {
+	case http.StatusFound, http.StatusMovedPermanently, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		loc := resp.Header.Get("Location")
+		const marker = "/releases/tag/"
+		idx := strings.LastIndex(loc, marker)
+		if idx < 0 {
+			return nil, fmt.Errorf("unexpected release redirect: %s", loc)
+		}
+		tag = strings.TrimSpace(loc[idx+len(marker):])
+		if q := strings.IndexAny(tag, "?#"); q >= 0 {
+			tag = tag[:q]
+		}
+	case http.StatusNotFound:
+		return nil, nil
+	default:
+		return nil, fmt.Errorf("github returned %s", resp.Status)
 	}
-	var rel ghRelease
-	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
-		return nil, err
-	}
-	latest := strings.TrimPrefix(strings.TrimSpace(rel.TagName), "v")
+
+	latest := strings.TrimPrefix(tag, "v")
 	if latest == "" || !IsNewer(latest, currentVersion) {
 		return nil, nil
 	}
 
-	out := &Release{
-		Version:   latest,
-		TagName:   rel.TagName,
-		HTMLURL:   rel.HTMLURL,
-		AssetName: wantAsset,
-	}
-	for _, a := range rel.Assets {
-		switch a.Name {
-		case wantAsset:
-			out.AssetURL = a.BrowserDownloadURL
-		case "checksums.txt":
-			out.ChecksumURL = a.BrowserDownloadURL
-		}
-	}
-	if out.AssetURL == "" {
-		return nil, fmt.Errorf("release %s does not include %s", rel.TagName, wantAsset)
-	}
-	return out, nil
+	dlBase := strings.TrimRight(repoBaseURL, "/") + "/releases/download/" + tag
+	return &Release{
+		Version:     latest,
+		TagName:     tag,
+		HTMLURL:     strings.TrimRight(repoBaseURL, "/") + "/releases/tag/" + tag,
+		AssetName:   wantAsset,
+		AssetURL:    dlBase + "/" + wantAsset,
+		ChecksumURL: dlBase + "/checksums.txt",
+	}, nil
 }
 
 // Apply downloads rel, verifies its SHA-256 against checksums.txt, replaces

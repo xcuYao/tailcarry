@@ -63,3 +63,29 @@ func TestDownloadFileAndSHA(t *testing.T) {
 		t.Fatalf("got sha=%s bytes=%d, want sha=%s bytes=%d", got, last, want, len(payload))
 	}
 }
+
+func TestCheckFromBaseRedirect(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/releases/latest" {
+			w.Header().Set("Location", "https://github.com/xcuYao/tsdrop/releases/tag/v0.6.0")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	rel, err := checkFromBase(context.Background(), srv.URL, "0.5.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel == nil || rel.TagName != "v0.6.0" || !strings.HasSuffix(rel.ChecksumURL, "/releases/download/v0.6.0/checksums.txt") {
+		t.Fatalf("unexpected release: %+v", rel)
+	}
+
+	// Same version must return (nil, nil).
+	rel2, err := checkFromBase(context.Background(), srv.URL, "0.6.0")
+	if err != nil || rel2 != nil {
+		t.Fatalf("expected up-to-date, got (%+v, %v)", rel2, err)
+	}
+}
