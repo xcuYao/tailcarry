@@ -75,7 +75,7 @@ func TestCheckFromBaseRedirect(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	rel, err := checkFromBase(context.Background(), srv.URL, "0.5.1")
+	rel, err := checkFromBase(context.Background(), srv.URL, "tsdrop-desktop-darwin-arm64", "0.5.1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestCheckFromBaseRedirect(t *testing.T) {
 	}
 
 	// Same version must return (nil, nil).
-	rel2, err := checkFromBase(context.Background(), srv.URL, "0.6.0")
+	rel2, err := checkFromBase(context.Background(), srv.URL, "tsdrop-desktop-darwin-arm64", "0.6.0")
 	if err != nil || rel2 != nil {
 		t.Fatalf("expected up-to-date, got (%+v, %v)", rel2, err)
 	}

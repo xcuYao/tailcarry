@@ -56,14 +56,14 @@ func Check(ctx context.Context, repo, currentVersion string) (*Release, error) {
 	if repo == "" {
 		repo = DefaultRepo
 	}
-	return checkFromBase(ctx, "https://github.com/"+repo, currentVersion)
-}
-
-func checkFromBase(ctx context.Context, repoBaseURL, currentVersion string) (*Release, error) {
 	wantAsset, err := AssetNameFor(runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		return nil, err
 	}
+	return checkFromBase(ctx, "https://github.com/"+repo, wantAsset, currentVersion)
+}
+
+func checkFromBase(ctx context.Context, repoBaseURL, wantAsset, currentVersion string) (*Release, error) {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 
