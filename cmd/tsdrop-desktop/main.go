@@ -34,7 +34,7 @@ var appIconPNG []byte
 //go:embed icon-tray.png
 var trayIconPNG []byte
 
-var version = "0.5.2"
+var version = "0.5.3"
 
 // Brand palette derived from the tsdrop pigeon icon:
 // warm taupe brown (#A6896F / #8B6D54), coral red corner (#E85D4A), warm cream (#FAF7F2).
@@ -391,7 +391,7 @@ func (a *desktopApp) onEvent(ev events.Event) {
 		if ev.Kind == events.KindFile {
 			summary = fmt.Sprintf("收到文件：%s (%s)", ev.SavedAs, fmtBytes(ev.Size))
 		}
-		a.statusText = fmt.Sprintf("来自 %s：%s", ev.Peer, summary)
+		a.statusText = fmt.Sprintf("来自 %s：%s", ev.Peer, singleLineSummary(summary, 60))
 		n := mygo.NewNotification(mygo.NotificationOptions{
 			Title: "tsdrop · " + ev.Peer,
 			Body:  summary,
@@ -1052,7 +1052,7 @@ func (a *desktopApp) view(c *ui.Context) {
 			Formats:    []transfer.Format{transfer.FileList},
 			Operations: transfer.Copy,
 		}
-		mainPane := ui.Column(c.Key("main-drop")).Grow(1).FillHeight().Background(pal.mainBg)
+		mainPane := ui.Column(c.Key("main-drop")).Grow(1).MinWidth(0).FillHeight().Clip().Background(pal.mainBg)
 		if _, over := ui.DataDragOver(mainPane, dropOpts); over {
 			mainPane.Border(2, pal.primary).Background(pal.soft.Alpha(0.5))
 		}
@@ -1069,8 +1069,8 @@ func (a *desktopApp) view(c *ui.Context) {
 			peer, hasPeer := a.selectedPeer()
 
 			// Header
-			ui.Row(c).FillWidth().Padding(14, 18).AlignItems(ui.Center).Gap(10).Children(func() {
-				ui.Column(c).Grow(1).Gap(2).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Padding(14, 18).AlignItems(ui.Center).Gap(10).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Clip().Gap(2).Children(func() {
 					if hasPeer {
 						hdrName := ui.Text(c.Key("hdr-name"), peer.Name).FontSize(16).Bold().TextColor(pal.text).Selectable()
 						a.attachSelectCopyMenu(hdrName, peer.Name, nil)
@@ -1123,8 +1123,8 @@ func (a *desktopApp) view(c *ui.Context) {
 				a.timelineScroll.Y = math.MaxFloat32
 				a.needScrollBottom = false
 			}
-			ui.Scroll(c.Key("timeline-" + a.selected)).TrackScroll(&a.timelineScroll).Grow(1).FillWidth().Children(func() {
-				ui.Column(c).FillWidth().Padding(16, 18).Gap(10).Children(func() {
+			ui.Scroll(c.Key("timeline-" + a.selected)).TrackScroll(&a.timelineScroll).Grow(1).MinWidth(0).FillWidth().Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Padding(16, 18).Gap(10).Children(func() {
 					if !hasPeer {
 						ui.Box(c).FillWidth().Padding(48, 16).Center().Children(func() {
 							ui.Text(c, "从左侧选择一台设备，即可发送消息、粘贴截图或拖拽文件。").TextColor(pal.muted)
@@ -1258,10 +1258,10 @@ func (a *desktopApp) view(c *ui.Context) {
 				})
 			})
 
-			// Footer status bar
-			ui.Row(c).FillWidth().Padding(5, 18, 8, 18).Background(pal.sidebarBg).Children(func() {
-				ui.Text(c, a.statusText).FontSize(11).TextColor(pal.muted).Grow(1)
-				ui.Text(c, "关闭窗口将隐藏到托盘").FontSize(11).TextColor(pal.muted)
+			// Footer status bar (strictly single-line so long messages never push layout)
+			ui.Row(c).FillWidth().MinWidth(0).Padding(5, 18, 8, 18).Gap(12).AlignItems(ui.Center).Background(pal.sidebarBg).Children(func() {
+				ui.Text(c, singleLineSummary(a.statusText, 80)).FontSize(11).TextColor(pal.muted).Grow(1).MinWidth(0).SingleLine().MaxLines(1)
+				ui.Text(c, "关闭窗口将隐藏到托盘").FontSize(11).TextColor(pal.muted).Shrink(0)
 			})
 		})
 	})
@@ -1333,9 +1333,11 @@ func (a *desktopApp) renderEventBubble(c *ui.Context, ev events.Event, pal brand
 		metaColor = pal.primaryText.Alpha(0.82)
 	}
 
-	ui.Column(c.Key("ev-" + ev.ID)).FillWidth().AlignItems(align).Gap(3).Children(func() {
+	ui.Column(c.Key("ev-" + ev.ID)).FillWidth().MinWidth(0).AlignItems(align).Gap(3).Children(func() {
 		bubble := ui.Column(c.Key("bub-" + ev.ID)).
-			MaxWidthPercent(74).
+			MinWidth(0).
+			MaxWidthPercent(76).
+			Clip().
 			Padding(10, 14).
 			Radius(12).
 			Background(bg).
@@ -1406,7 +1408,7 @@ func (a *desktopApp) renderEventBubble(c *ui.Context, ev events.Event, pal brand
 		} else {
 			var msgTxt ui.Element
 			bubble.Children(func() {
-				msgTxt = ui.Text(c.Key("txt-"+ev.ID), ev.Text).FontSize(13).TextColor(fg).Wrap().Selectable()
+				msgTxt = ui.Text(c.Key("txt-"+ev.ID), ev.Text).MinWidth(0).FontSize(13).TextColor(fg).Wrap().Selectable()
 			})
 			a.attachSelectCopyMenu(msgTxt, ev.Text, highlightBubble)
 			// Also attach to the bubble container so right-clicking its padding works too.
@@ -1585,6 +1587,15 @@ func formatLatency(d time.Duration) string {
 		return "<1ms"
 	}
 	return fmt.Sprintf("%dms", d.Round(time.Millisecond).Milliseconds())
+}
+
+func singleLineSummary(s string, maxRunes int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	runes := []rune(s)
+	if len(runes) > maxRunes {
+		return string(runes[:maxRunes]) + "…"
+	}
+	return s
 }
 
 // attachSelectCopyMenu auto-selects all text on right-click when nothing is

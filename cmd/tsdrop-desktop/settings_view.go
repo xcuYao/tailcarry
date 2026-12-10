@@ -92,7 +92,7 @@ func (a *desktopApp) applyNewInbox(dir string, saveCustom bool) {
 }
 
 func (a *desktopApp) renderSettingsPane(c *ui.Context, pal brandPalette) {
-	ui.Column(c).Grow(1).FillHeight().Background(pal.mainBg).Children(func() {
+	ui.Column(c).Grow(1).MinWidth(0).FillHeight().Clip().Background(pal.mainBg).Children(func() {
 		// Header
 		ui.Row(c).FillWidth().Padding(14, 20).AlignItems(ui.Center).Gap(10).Children(func() {
 			backBtn := ui.Row(c.Key("settings-back")).Padding(5, 10).Radius(8).Gap(5).
@@ -199,9 +199,9 @@ func (a *desktopApp) renderSettingsPane(c *ui.Context, pal brandPalette) {
 		})
 
 		// Footer status bar
-		ui.Row(c).FillWidth().Padding(5, 18, 8, 18).Background(pal.sidebarBg).Children(func() {
-			ui.Text(c, a.statusText).FontSize(11).TextColor(pal.muted).Grow(1)
-			ui.Text(c, "MIT License").FontSize(11).TextColor(pal.muted)
+		ui.Row(c).FillWidth().MinWidth(0).Padding(5, 18, 8, 18).Gap(12).AlignItems(ui.Center).Background(pal.sidebarBg).Children(func() {
+			ui.Text(c, singleLineSummary(a.statusText, 80)).FontSize(11).TextColor(pal.muted).Grow(1).MinWidth(0).SingleLine().MaxLines(1)
+			ui.Text(c, "MIT License").FontSize(11).TextColor(pal.muted).Shrink(0)
 		})
 	})
 }
