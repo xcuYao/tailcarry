@@ -13,9 +13,9 @@ import (
 )
 
 const (
-	githubRepoURL     = "https://github.com/xcuYao/tsdrop"
-	githubReleasesURL = "https://github.com/xcuYao/tsdrop/releases"
-	githubIssuesURL   = "https://github.com/xcuYao/tsdrop/issues"
+	githubRepoURL     = "https://github.com/xcuYao/tailcarry"
+	githubReleasesURL = "https://github.com/xcuYao/tailcarry/releases"
+	githubIssuesURL   = "https://github.com/xcuYao/tailcarry/issues"
 )
 
 func (a *desktopApp) pickInboxDirectory() {

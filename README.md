@@ -19,7 +19,7 @@ Send **files** and **text messages** directly between devices in your **Tailscal
 
 ## Download
 
-Prebuilt binaries for macOS, Windows, and Linux are available on the [GitHub Releases](https://github.com/xcuYao/tsdrop/releases/latest) page:
+Prebuilt binaries for macOS, Windows, and Linux are available on the [GitHub Releases](https://github.com/xcuYao/tailcarry/releases/latest) page:
 
 - **Native Desktop**: `tailcarry-desktop-macos-arm64.dmg` (Apple Silicon), `tailcarry-desktop-macos-amd64.dmg` (Intel Mac), `tailcarry-desktop-windows-amd64.exe`
 - **CLI / Web UI**: `tailcarry-darwin-*`, `tailcarry-linux-*`, `tailcarry-windows-amd64.exe`

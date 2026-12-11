@@ -19,7 +19,7 @@
 
 ## 下载
 
-各平台预编译二进制可在 [GitHub Releases](https://github.com/xcuYao/tsdrop/releases/latest) 直接下载：
+各平台预编译二进制可在 [GitHub Releases](https://github.com/xcuYao/tailcarry/releases/latest) 直接下载：
 
 - **原生桌面版**：`tailcarry-desktop-macos-arm64.dmg`（Apple Silicon / M 芯片）、`tailcarry-desktop-macos-amd64.dmg`（Intel Mac）、`tailcarry-desktop-windows-amd64.exe`
 - **CLI / 网页版**：`tailcarry-darwin-*`、`tailcarry-linux-*`、`tailcarry-windows-amd64.exe`
