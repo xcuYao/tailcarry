@@ -50,24 +50,40 @@ func NewID() string {
 	return hex.EncodeToString(b[:])
 }
 
-// Log appends events to <inbox>/.tsdrop/events.jsonl and messages to
+// Log appends events to <inbox>/.tailcarry/events.jsonl (or legacy
+// <inbox>/.tsdrop/events.jsonl when present) and messages to
 // <inbox>/messages.log, and broadcasts them to subscribers.
 type Log struct {
-	Inbox string
+	Inbox   string
+	metaDir string
 
 	mu   sync.Mutex
 	subs map[chan Event]struct{}
 }
 
-// Open prepares the inbox directory and returns a Log.
-func Open(inbox string) (*Log, error) {
-	if err := os.MkdirAll(filepath.Join(inbox, ".tsdrop"), 0o755); err != nil {
-		return nil, err
+func resolveMetaDir(inbox string) string {
+	newDir := filepath.Join(inbox, ".tailcarry")
+	if _, err := os.Stat(newDir); err == nil {
+		return newDir
 	}
-	return &Log{Inbox: inbox, subs: map[chan Event]struct{}{}}, nil
+	legacyDir := filepath.Join(inbox, ".tsdrop")
+	if _, err := os.Stat(legacyDir); err == nil {
+		return legacyDir
+	}
+	return newDir
 }
 
-func (l *Log) eventsPath() string { return filepath.Join(l.Inbox, ".tsdrop", "events.jsonl") }
+// Open prepares the inbox directory and returns a Log.
+// Existing legacy .tsdrop event directories are reused in place so no history is lost.
+func Open(inbox string) (*Log, error) {
+	metaDir := resolveMetaDir(inbox)
+	if err := os.MkdirAll(metaDir, 0o755); err != nil {
+		return nil, err
+	}
+	return &Log{Inbox: inbox, metaDir: metaDir, subs: map[chan Event]struct{}{}}, nil
+}
+
+func (l *Log) eventsPath() string { return filepath.Join(l.metaDir, "events.jsonl") }
 
 // MessagesPath is the human-readable message log.
 func (l *Log) MessagesPath() string { return filepath.Join(l.Inbox, "messages.log") }
@@ -176,4 +192,4 @@ func ReadRecent(path, peer string, limit int) ([]Event, error) {
 }
 
 // EventsPath returns the events file for an inbox directory.
-func EventsPath(inbox string) string { return filepath.Join(inbox, ".tsdrop", "events.jsonl") }
+func EventsPath(inbox string) string { return filepath.Join(resolveMetaDir(inbox), "events.jsonl") }

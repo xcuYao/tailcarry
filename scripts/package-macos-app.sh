@@ -8,10 +8,10 @@ VERSION="${3:-0.2.0}"
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 
-APP="$STAGE/tsdrop.app"
+APP="$STAGE/TailCarry.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/tsdrop-desktop"
-chmod +x "$APP/Contents/MacOS/tsdrop-desktop"
+cp "$BIN" "$APP/Contents/MacOS/tailcarry-desktop"
+chmod +x "$APP/Contents/MacOS/tailcarry-desktop"
 cp assets/icon.icns "$APP/Contents/Resources/icon.icns"
 
 cat > "$APP/Contents/Info.plist" <<EOF
@@ -20,11 +20,11 @@ cat > "$APP/Contents/Info.plist" <<EOF
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>tsdrop</string>
+	<string>TailCarry</string>
 	<key>CFBundleDisplayName</key>
-	<string>tsdrop</string>
+	<string>TailCarry</string>
 	<key>CFBundleIdentifier</key>
-	<string>dev.tsdrop.desktop</string>
+	<string>dev.tailcarry.desktop</string>
 	<key>CFBundleVersion</key>
 	<string>${VERSION}</string>
 	<key>CFBundleShortVersionString</key>
@@ -32,7 +32,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleExecutable</key>
-	<string>tsdrop-desktop</string>
+	<string>tailcarry-desktop</string>
 	<key>CFBundleIconFile</key>
 	<string>icon.icns</string>
 	<key>LSMinimumSystemVersion</key>
@@ -45,4 +45,4 @@ EOF
 
 ABS_OUT="$(cd "$(dirname "$OUT_ZIP")" && pwd)/$(basename "$OUT_ZIP")"
 rm -f "$ABS_OUT"
-(cd "$STAGE" && zip -qr "$ABS_OUT" tsdrop.app)
+(cd "$STAGE" && zip -qr "$ABS_OUT" TailCarry.app)

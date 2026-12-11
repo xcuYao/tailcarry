@@ -21,8 +21,8 @@ import (
 	"strings"
 	"time"
 
-	"tsdrop/internal/peerapi"
-	"tsdrop/internal/tsclient"
+	"tailcarry/internal/peerapi"
+	"tailcarry/internal/tsclient"
 )
 
 // Client talks to peer tsdrop servers.

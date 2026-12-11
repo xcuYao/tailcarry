@@ -7,10 +7,10 @@ import (
 	"net/netip"
 	"testing"
 
-	"tsdrop/internal/events"
-	"tsdrop/internal/sender"
-	"tsdrop/internal/tsclient"
-	"tsdrop/internal/ui"
+	"tailcarry/internal/events"
+	"tailcarry/internal/sender"
+	"tailcarry/internal/tsclient"
+	"tailcarry/internal/ui"
 )
 
 func TestUISecurityGuards(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const plistLabel = "dev.tsdrop.agent"
+const plistLabel = "dev.tailcarry.agent"
 
 func plistPath() (string, error) {
 	home, err := os.UserHomeDir()
@@ -30,7 +30,7 @@ func Install(opts Options) error {
 		return err
 	}
 	home, _ := os.UserHomeDir()
-	logPath := filepath.Join(home, "Library", "Logs", "tsdrop.log")
+	logPath := filepath.Join(home, "Library", "Logs", "tailcarry.log")
 
 	var argsXML strings.Builder
 	fmt.Fprintf(&argsXML, "\t\t<string>%s</string>\n", xmlEscape(opts.Binary))

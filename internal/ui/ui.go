@@ -21,9 +21,9 @@ import (
 	"sync"
 	"time"
 
-	"tsdrop/internal/events"
-	"tsdrop/internal/sender"
-	"tsdrop/internal/tsclient"
+	"tailcarry/internal/events"
+	"tailcarry/internal/sender"
+	"tailcarry/internal/tsclient"
 )
 
 //go:embed web/*

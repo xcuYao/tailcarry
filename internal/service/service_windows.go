@@ -14,7 +14,7 @@ func startupScriptPath() (string, error) {
 	if appData == "" {
 		return "", fmt.Errorf("APPDATA environment variable is not set")
 	}
-	return filepath.Join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "tsdrop.vbs"), nil
+	return filepath.Join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "tailcarry.vbs"), nil
 }
 
 // Install places a silent VBScript launcher into the user's Startup folder.

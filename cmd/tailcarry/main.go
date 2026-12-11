@@ -21,12 +21,12 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"tsdrop/internal/events"
-	"tsdrop/internal/peerapi"
-	"tsdrop/internal/sender"
-	"tsdrop/internal/service"
-	"tsdrop/internal/tsclient"
-	"tsdrop/internal/ui"
+	"tailcarry/internal/events"
+	"tailcarry/internal/peerapi"
+	"tailcarry/internal/sender"
+	"tailcarry/internal/service"
+	"tailcarry/internal/tsclient"
+	"tailcarry/internal/ui"
 )
 
 var version = "0.1.0"
@@ -57,7 +57,7 @@ func main() {
 	case "service":
 		err = cmdService(args)
 	case "version", "-v", "--version":
-		fmt.Printf("tsdrop %s (%s/%s)\n", version, runtime.GOOS, runtime.GOARCH)
+		fmt.Printf("tailcarry %s (%s/%s)\n", version, runtime.GOOS, runtime.GOARCH)
 	case "help", "-h", "--help":
 		usage()
 	default:
@@ -66,7 +66,7 @@ func main() {
 		os.Exit(1)
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "tsdrop %s: %v\n", sub, err)
+		fmt.Fprintf(os.Stderr, "tailcarry %s: %v\n", sub, err)
 		if doubleClicked && runtime.GOOS == "windows" {
 			fmt.Fprint(os.Stderr, "\n按回车键退出...")
 			var line string
@@ -77,28 +77,39 @@ func main() {
 }
 
 func usage() {
-	fmt.Print(`tsdrop — send files and messages between devices in your Tailscale network
+	fmt.Print(`TailCarry (tailcarry) — send files and messages between devices in your Tailscale network
 
 Usage:
-  tsdrop serve   [flags]              Start receiving files/messages (and optional local web UI)
-  tsdrop send    <peer> <file>...     Send file(s) to a tailnet device
-  tsdrop msg     <peer> <text...>     Send a text message (use "-" to read from stdin)
-  tsdrop peers                        List tailnet devices and show which run tsdrop
-  tsdrop inbox   [-n 20] [-f]         Show or follow received files and messages
-  tsdrop service install|uninstall    Register/remove autostart background service
-  tsdrop version                      Print version
+  tailcarry serve   [flags]              Start receiving files/messages (and optional local web UI)
+  tailcarry send    <peer> <file>...     Send file(s) to a tailnet device
+  tailcarry msg     <peer> <text...>     Send a text message (use "-" to read from stdin)
+  tailcarry peers                        List tailnet devices and show which run TailCarry
+  tailcarry inbox   [-n 20] [-f]         Show or follow received files and messages
+  tailcarry service install|uninstall    Register/remove autostart background service
+  tailcarry version                      Print version
 `)
 }
 
 func defaultInbox() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "tsdrop-inbox"
+		return "tailcarry-inbox"
 	}
+	var newDir, oldDir string
 	if runtime.GOOS == "linux" {
-		return filepath.Join(home, "tsdrop-inbox")
+		newDir = filepath.Join(home, "tailcarry-inbox")
+		oldDir = filepath.Join(home, "tsdrop-inbox")
+	} else {
+		newDir = filepath.Join(home, "Downloads", "TailCarry")
+		oldDir = filepath.Join(home, "Downloads", "tsdrop")
 	}
-	return filepath.Join(home, "Downloads", "tsdrop")
+	if _, err := os.Stat(newDir); err == nil {
+		return newDir
+	}
+	if st, err := os.Stat(oldDir); err == nil && st.IsDir() {
+		return oldDir
+	}
+	return newDir
 }
 
 func defaultUIAddr() string {
@@ -148,7 +159,7 @@ func cmdServe(args []string) error {
 		go macNotifyLoop(ctx, ev)
 	}
 
-	log.Printf("tsdrop %s starting (inbox=%s, max-size=%s)", version, absInbox, *maxSizeStr)
+	log.Printf("tailcarry %s starting (inbox=%s, max-size=%s)", version, absInbox, *maxSizeStr)
 
 	var wg sync.WaitGroup
 	errCh := make(chan error, 2)
@@ -209,10 +220,10 @@ func cmdServe(args []string) error {
 
 func cmdSend(args []string) error {
 	fs := flag.NewFlagSet("send", flag.ExitOnError)
-	port := fs.Int("port", peerapi.DefaultPort, "peer tsdrop port")
+	port := fs.Int("port", peerapi.DefaultPort, "peer tailcarry port")
 	_ = fs.Parse(args)
 	if fs.NArg() < 2 {
-		return errors.New("usage: tsdrop send [--port 7799] <peer> <file>...")
+		return errors.New("usage: tailcarry send [--port 7799] <peer> <file>...")
 	}
 	peerQuery := fs.Arg(0)
 	files := fs.Args()[1:]
@@ -251,10 +262,10 @@ func cmdSend(args []string) error {
 
 func cmdMsg(args []string) error {
 	fs := flag.NewFlagSet("msg", flag.ExitOnError)
-	port := fs.Int("port", peerapi.DefaultPort, "peer tsdrop port")
+	port := fs.Int("port", peerapi.DefaultPort, "peer tailcarry port")
 	_ = fs.Parse(args)
 	if fs.NArg() < 2 {
-		return errors.New("usage: tsdrop msg [--port 7799] <peer> <text...>  (or '-' for stdin)")
+		return errors.New("usage: tailcarry msg [--port 7799] <peer> <text...>  (or '-' for stdin)")
 	}
 	peerQuery := fs.Arg(0)
 	var text string
@@ -286,7 +297,7 @@ func cmdMsg(args []string) error {
 
 func cmdPeers(args []string) error {
 	fs := flag.NewFlagSet("peers", flag.ExitOnError)
-	port := fs.Int("port", peerapi.DefaultPort, "peer tsdrop port")
+	port := fs.Int("port", peerapi.DefaultPort, "peer tailcarry port")
 	_ = fs.Parse(args)
 
 	ts, err := tsclient.NewCLI()
@@ -338,7 +349,7 @@ func cmdPeers(args []string) error {
 	selfIP, _ := self.PrimaryIP()
 	fmt.Printf("Self: %s (%s, %s)\n\n", self.Name, selfIP, self.OS)
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tIP\tOS\tSTATUS\tTSDROP")
+	fmt.Fprintln(tw, "NAME\tIP\tOS\tSTATUS\tTAILCARRY")
 	for _, r := range rows {
 		ip, _ := r.p.PrimaryIP()
 		st := "offline"
@@ -420,7 +431,7 @@ func printEvent(e events.Event) {
 
 func cmdService(args []string) error {
 	if len(args) < 1 {
-		return errors.New("usage: tsdrop service install|uninstall [flags]")
+		return errors.New("usage: tailcarry service install|uninstall [flags]")
 	}
 	action := args[0]
 	fs := flag.NewFlagSet("service", flag.ExitOnError)
@@ -490,7 +501,7 @@ func macNotifyLoop(ctx context.Context, ev *events.Log) {
 			if e.Kind == events.KindFile {
 				body = fmt.Sprintf("收到文件：%s (%s)", e.SavedAs, fmtBytes(e.Size))
 			}
-			script := fmt.Sprintf("display notification %q with title %q", body, "tsdrop · "+e.Peer)
+			script := fmt.Sprintf("display notification %q with title %q", body, "TailCarry · "+e.Peer)
 			_ = exec.Command("osascript", "-e", script).Run()
 		}
 	}

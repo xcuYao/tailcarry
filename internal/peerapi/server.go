@@ -17,8 +17,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"tsdrop/internal/events"
-	"tsdrop/internal/tsclient"
+	"tailcarry/internal/events"
+	"tailcarry/internal/tsclient"
 )
 
 // Protocol constants shared with the sender.

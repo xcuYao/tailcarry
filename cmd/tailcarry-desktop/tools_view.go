@@ -12,8 +12,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"tsdrop/internal/fileshare"
-	"tsdrop/internal/tsclient"
+	"tailcarry/internal/fileshare"
+	"tailcarry/internal/tsclient"
 )
 
 func (a *desktopApp) runNetcheckAsync() {

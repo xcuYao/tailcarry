@@ -1,4 +1,4 @@
-// Package updater checks GitHub Releases for newer versions of tsdrop-desktop,
+// Package updater checks GitHub Releases for newer versions of tailcarry-desktop,
 // downloads the matching platform binary with SHA-256 verification, replaces
 // the current executable in place, and relaunches the app.
 package updater
@@ -38,11 +38,11 @@ func AssetNameFor(goos, goarch string) (string, error) {
 	switch goos {
 	case "darwin":
 		if goarch == "arm64" || goarch == "amd64" {
-			return "tsdrop-desktop-darwin-" + goarch, nil
+			return "tailcarry-desktop-darwin-" + goarch, nil
 		}
 	case "windows":
 		if goarch == "amd64" {
-			return "tsdrop-desktop-windows-amd64.exe", nil
+			return "tailcarry-desktop-windows-amd64.exe", nil
 		}
 	}
 	return "", fmt.Errorf("auto-update is not supported on %s/%s", goos, goarch)
@@ -72,36 +72,52 @@ func checkFromBase(ctx context.Context, repoBaseURL, wantAsset, currentVersion s
 			return http.ErrUseLastResponse
 		},
 	}
-	latestURL := strings.TrimRight(repoBaseURL, "/") + "/releases/latest"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "tsdrop-desktop/"+currentVersion)
-
-	resp, err := noRedirect.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	resp.Body.Close()
-
+	targetURL := strings.TrimRight(repoBaseURL, "/") + "/releases/latest"
 	var tag string
-	switch resp.StatusCode {
-	case http.StatusFound, http.StatusMovedPermanently, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
-		loc := resp.Header.Get("Location")
-		const marker = "/releases/tag/"
-		idx := strings.LastIndex(loc, marker)
-		if idx < 0 {
+	resolvedBase := strings.TrimRight(repoBaseURL, "/")
+
+	// Follow up to 3 redirects so a GitHub repository rename redirect
+	// (e.g. tsdrop -> tailcarry) still resolves /releases/tag/<tag>.
+	for hop := 0; hop < 3; hop++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("User-Agent", "tailcarry-desktop/"+currentVersion)
+
+		resp, err := noRedirect.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		resp.Body.Close()
+
+		switch resp.StatusCode {
+		case http.StatusFound, http.StatusMovedPermanently, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+			loc := resp.Header.Get("Location")
+			const marker = "/releases/tag/"
+			if idx := strings.LastIndex(loc, marker); idx >= 0 {
+				if strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://") {
+					resolvedBase = strings.TrimRight(loc[:idx], "/")
+				}
+				tag = strings.TrimSpace(loc[idx+len(marker):])
+				if q := strings.IndexAny(tag, "?#"); q >= 0 {
+					tag = tag[:q]
+				}
+				break
+			}
+			if strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://") {
+				targetURL = loc
+				continue
+			}
 			return nil, fmt.Errorf("unexpected release redirect: %s", loc)
+		case http.StatusNotFound:
+			return nil, nil
+		default:
+			return nil, fmt.Errorf("github returned %s", resp.Status)
 		}
-		tag = strings.TrimSpace(loc[idx+len(marker):])
-		if q := strings.IndexAny(tag, "?#"); q >= 0 {
-			tag = tag[:q]
+		if tag != "" {
+			break
 		}
-	case http.StatusNotFound:
-		return nil, nil
-	default:
-		return nil, fmt.Errorf("github returned %s", resp.Status)
 	}
 
 	latest := strings.TrimPrefix(tag, "v")
@@ -109,11 +125,11 @@ func checkFromBase(ctx context.Context, repoBaseURL, wantAsset, currentVersion s
 		return nil, nil
 	}
 
-	dlBase := strings.TrimRight(repoBaseURL, "/") + "/releases/download/" + tag
+	dlBase := resolvedBase + "/releases/download/" + tag
 	return &Release{
 		Version:     latest,
 		TagName:     tag,
-		HTMLURL:     strings.TrimRight(repoBaseURL, "/") + "/releases/tag/" + tag,
+		HTMLURL:     resolvedBase + "/releases/tag/" + tag,
 		AssetName:   wantAsset,
 		AssetURL:    dlBase + "/" + wantAsset,
 		ChecksumURL: dlBase + "/checksums.txt",
@@ -146,7 +162,7 @@ func Apply(ctx context.Context, rel *Release, progress func(downloaded, total in
 	}
 
 	dir := filepath.Dir(exe)
-	tmpPath := filepath.Join(dir, ".tsdrop-update.tmp")
+	tmpPath := filepath.Join(dir, ".tailcarry-update.tmp")
 	_ = os.Remove(tmpPath)
 	defer func() {
 		if tmpPath != "" {
@@ -213,7 +229,7 @@ func swapExecutable(exe, newPath string) error {
 }
 
 func findMacAppBundle(exe string) string {
-	// Expected layout: /path/to/tsdrop.app/Contents/MacOS/tsdrop-desktop
+	// Expected layout: /path/to/TailCarry.app/Contents/MacOS/tailcarry-desktop
 	macosDir := filepath.Dir(exe)
 	if filepath.Base(macosDir) != "MacOS" {
 		return ""

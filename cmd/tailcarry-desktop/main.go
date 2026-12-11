@@ -21,21 +21,27 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
-	"tsdrop/internal/config"
-	"tsdrop/internal/events"
-	"tsdrop/internal/peerapi"
-	"tsdrop/internal/sender"
-	"tsdrop/internal/tsclient"
-	"tsdrop/internal/updater"
+	"tailcarry/internal/config"
+	"tailcarry/internal/events"
+	"tailcarry/internal/peerapi"
+	"tailcarry/internal/sender"
+	"tailcarry/internal/tsclient"
+	"tailcarry/internal/updater"
 )
 
 //go:embed icon.png
-var appIconPNG []byte
+var appIconLightPNG []byte
+
+//go:embed icon-dark.png
+var appIconDarkPNG []byte
 
 //go:embed icon-tray.png
-var trayIconPNG []byte
+var trayIconLightPNG []byte
 
-var version = "0.7.0"
+//go:embed icon-tray-dark.png
+var trayIconDarkPNG []byte
+
+var version = "0.8.0"
 
 const (
 	paneChat     = "chat"
@@ -43,8 +49,8 @@ const (
 	paneSettings = "settings"
 )
 
-// Brand palette derived from the tsdrop pigeon icon:
-// warm taupe brown (#A6896F / #8B6D54), coral red corner (#E85D4A), warm cream (#FAF7F2).
+// Brand palette for TailCarry:
+// warm taupe brown (#A6896F / #8B6D54), coral red (#E85D4A), warm cream (#FAF7F2).
 type brandPalette struct {
 	primary     ui.Color // main accent (send button, out bubbles, active borders)
 	primaryDark ui.Color // hover/pressed accent
@@ -150,7 +156,10 @@ type desktopApp struct {
 	msgHandle        ui.Handle
 	timelineScroll   ui.ScrollState
 	needScrollBottom bool
-	logoBitmap       *ui.Bitmap
+	logoLightBitmap  *ui.Bitmap
+	logoDarkBitmap   *ui.Bitmap
+	themeInit        bool
+	isDark           bool
 	quitting         bool
 	activePane       string
 	toolsTab         int
@@ -191,7 +200,7 @@ type desktopApp struct {
 	availableUpdate  *updater.Release
 }
 
-func defaultInbox() string {
+func legacyInbox() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "tsdrop-inbox"
@@ -200,6 +209,31 @@ func defaultInbox() string {
 		return filepath.Join(home, "tsdrop-inbox")
 	}
 	return filepath.Join(home, "Downloads", "tsdrop")
+}
+
+func defaultInbox() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "tailcarry-inbox"
+	}
+	if runtime.GOOS == "linux" {
+		return filepath.Join(home, "tailcarry-inbox")
+	}
+	return filepath.Join(home, "Downloads", "TailCarry")
+}
+
+// resolveInitialInbox preserves an existing legacy tsdrop inbox so existing
+// users do not lose files or chat history when upgrading to TailCarry.
+func resolveInitialInbox() string {
+	newDir := defaultInbox()
+	if _, err := os.Stat(newDir); err == nil {
+		return newDir
+	}
+	oldDir := legacyInbox()
+	if st, err := os.Stat(oldDir); err == nil && st.IsDir() {
+		return oldDir
+	}
+	return newDir
 }
 
 func main() {
@@ -215,7 +249,7 @@ func main() {
 		if savedCfg.Inbox != "" {
 			chosenInbox = savedCfg.Inbox
 		} else {
-			chosenInbox = defaultInbox()
+			chosenInbox = resolveInitialInbox()
 		}
 	}
 	sshUsers := savedCfg.SSHUsers
@@ -236,7 +270,8 @@ func main() {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	logoBmp, _ := ui.DecodeBitmapScaled(appIconPNG, 64)
+	logoLightBmp, _ := ui.DecodeBitmapScaled(appIconLightPNG, 64)
+	logoDarkBmp, _ := ui.DecodeBitmapScaled(appIconDarkPNG, 64)
 	app := &desktopApp{
 		inbox:            absInbox,
 		port:             *portFlag,
@@ -247,7 +282,8 @@ func main() {
 		snd:              sender.New(*portFlag),
 		ctx:              ctx,
 		cancel:           cancel,
-		logoBitmap:       logoBmp,
+		logoLightBitmap:  logoLightBmp,
+		logoDarkBitmap:   logoDarkBmp,
 		activePane:       paneChat,
 		peerDetails:      map[string]tsclient.PeerDetail{},
 		sshUsers:         sshUsers,
@@ -281,7 +317,7 @@ func main() {
 		}()
 	}
 
-	mygo.App.SetName("tsdrop")
+	mygo.App.SetName("TailCarry")
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		app.quitting = true
 		app.stopAllLocalFileServers()
@@ -294,10 +330,33 @@ func main() {
 	}
 }
 
+func (a *desktopApp) currentAppIconPNG() []byte {
+	if a.isDark && len(appIconDarkPNG) > 0 {
+		return appIconDarkPNG
+	}
+	return appIconLightPNG
+}
+
+func (a *desktopApp) logoBitmapFor(dark bool) *ui.Bitmap {
+	if dark && a.logoDarkBitmap != nil {
+		return a.logoDarkBitmap
+	}
+	return a.logoLightBitmap
+}
+
+func (a *desktopApp) syncAppearance(dark bool) {
+	if a.themeInit && a.isDark == dark {
+		return
+	}
+	a.themeInit = true
+	a.isDark = dark
+	_ = mygo.App.Dock.SetIcon(a.currentAppIconPNG())
+}
+
 func (a *desktopApp) onReady() {
-	_ = mygo.App.Dock.SetIcon(appIconPNG)
+	_ = mygo.App.Dock.SetIcon(appIconLightPNG)
 	a.win = mygo.NewWindow(mygo.WindowOptions{
-		Title:     "tsdrop",
+		Title:     "TailCarry",
 		Width:     960,
 		Height:    660,
 		MinWidth:  720,
@@ -328,18 +387,27 @@ func (a *desktopApp) onReady() {
 
 func (a *desktopApp) setupTray() {
 	tray, err := mygo.NewTray(mygo.TrayOptions{
-		Icon:           trayIconPNG,
+		Icon:           trayIconLightPNG,
 		IconIsTemplate: false,
-		ToolTip:        "tsdrop — Tailscale 文件与消息互传",
+		ToolTip:        "TailCarry — Tailscale 文件与消息互传",
 	})
 	if err != nil {
 		log.Printf("tray unavailable: %v", err)
 		return
 	}
 	a.tray = tray
+	applyTrayIcon := func() {
+		if tray.Dark() {
+			_ = tray.SetIcon(trayIconDarkPNG, false)
+		} else {
+			_ = tray.SetIcon(trayIconLightPNG, false)
+		}
+	}
+	applyTrayIcon()
+	tray.OnAppearanceChange(applyTrayIcon)
 
 	menu := mygo.NewMenu([]*mygo.MenuItem{
-		{Label: "显示 tsdrop 窗口", Click: func(*mygo.MenuItem, *mygo.Window) { a.showWindow() }},
+		{Label: "显示 TailCarry 窗口", Click: func(*mygo.MenuItem, *mygo.Window) { a.showWindow() }},
 		{Label: "打开收件箱", Click: func(*mygo.MenuItem, *mygo.Window) { _ = mygo.Shell.OpenPath(a.inbox) }},
 		{Label: "工具箱", Click: func(*mygo.MenuItem, *mygo.Window) {
 			a.activePane = paneTools
@@ -353,7 +421,7 @@ func (a *desktopApp) setupTray() {
 		}},
 		{Label: "检查更新", Click: func(*mygo.MenuItem, *mygo.Window) { a.showWindow(); a.checkUpdateAsync(false) }},
 		mygo.Separator(),
-		{Label: "退出 tsdrop", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
+		{Label: "退出 TailCarry", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 	})
 
 	if runtime.GOOS == "linux" {
@@ -436,9 +504,9 @@ func (a *desktopApp) onEvent(ev events.Event) {
 		}
 		a.statusText = fmt.Sprintf("来自 %s：%s", ev.Peer, singleLineSummary(summary, 60))
 		n := mygo.NewNotification(mygo.NotificationOptions{
-			Title: "tsdrop · " + ev.Peer,
+			Title: "TailCarry · " + ev.Peer,
 			Body:  summary,
-			Image: appIconPNG,
+			Image: a.currentAppIconPNG(),
 		})
 		n.OnClick(func() {
 			mygo.RunOnMain(func() {
@@ -936,19 +1004,21 @@ func (a *desktopApp) view(c *ui.Context) {
 		a.handleClipboardPaste()
 	}
 
-	pal := paletteFor(c.Theme().Dark)
+	dark := c.Theme().Dark
+	a.syncAppearance(dark)
+	pal := paletteFor(dark)
 
 	ui.Row(c).Fill().Background(pal.mainBg).Children(func() {
 		// Left sidebar
 		ui.Column(c).Width(258).FillHeight().Background(pal.sidebarBg).BorderEndWidth(1).BorderColor(pal.border).Children(func() {
-			// Brand header with pigeon logo
+			// Brand header with TailCarry logo
 			ui.Row(c).Padding(14, 14, 10, 14).Gap(10).AlignItems(ui.Center).Children(func() {
-				if a.logoBitmap != nil {
-					ui.Image(c, a.logoBitmap).Width(34).Height(34).Radius(8)
+				if bmp := a.logoBitmapFor(dark); bmp != nil {
+					ui.Image(c, bmp).Width(34).Height(34).Radius(8)
 				}
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-						ui.Text(c, "tsdrop").FontSize(16).Bold().TextColor(pal.text)
+						ui.Text(c, "TailCarry").FontSize(16).Bold().TextColor(pal.text)
 						ui.Spacer(c)
 						if a.availableUpdate != nil {
 							updBtn := ui.Row(c.Key("upd-btn")).Padding(2, 8).Radius(10).Gap(4).AlignItems(ui.Center).Background(pal.coral)
@@ -1525,10 +1595,10 @@ func peerDotColor(p peerItem) ui.Color {
 
 func peerBadge(p peerItem) (string, ui.Color) {
 	if p.Ready {
-		return "tsdrop 就绪", ui.Hex("#16a34a")
+		return "TailCarry 就绪", ui.Hex("#16a34a")
 	}
 	if p.Online {
-		return "在线 · 未运行 tsdrop", ui.Hex("#d97706")
+		return "在线 · 未运行 TailCarry", ui.Hex("#d97706")
 	}
 	return "离线", ui.Hex("#94a3b8")
 }

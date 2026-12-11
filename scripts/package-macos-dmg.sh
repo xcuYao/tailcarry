@@ -8,10 +8,10 @@ VERSION="${3:-0.2.1}"
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 
-APP="$STAGE/tsdrop.app"
+APP="$STAGE/TailCarry.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/tsdrop-desktop"
-chmod +x "$APP/Contents/MacOS/tsdrop-desktop"
+cp "$BIN" "$APP/Contents/MacOS/tailcarry-desktop"
+chmod +x "$APP/Contents/MacOS/tailcarry-desktop"
 cp assets/icon.icns "$APP/Contents/Resources/icon.icns"
 
 cat > "$APP/Contents/Info.plist" <<EOF
@@ -20,11 +20,11 @@ cat > "$APP/Contents/Info.plist" <<EOF
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>tsdrop</string>
+	<string>TailCarry</string>
 	<key>CFBundleDisplayName</key>
-	<string>tsdrop</string>
+	<string>TailCarry</string>
 	<key>CFBundleIdentifier</key>
-	<string>dev.tsdrop.desktop</string>
+	<string>dev.tailcarry.desktop</string>
 	<key>CFBundleVersion</key>
 	<string>${VERSION}</string>
 	<key>CFBundleShortVersionString</key>
@@ -32,7 +32,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleExecutable</key>
-	<string>tsdrop-desktop</string>
+	<string>tailcarry-desktop</string>
 	<key>CFBundleIconFile</key>
 	<string>icon.icns</string>
 	<key>LSMinimumSystemVersion</key>
@@ -43,7 +43,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-# Add Applications symlink so users can drag tsdrop.app into Applications.
+# Add Applications symlink so users can drag TailCarry.app into Applications.
 ln -s /Applications "$STAGE/Applications"
 
 # Ad-hoc sign so macOS doesn't complain about broken signature.
@@ -52,7 +52,7 @@ codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
 mkdir -p "$(dirname "$OUT_DMG")"
 rm -f "$OUT_DMG"
 hdiutil create \
-  -volname "tsdrop ${VERSION}" \
+  -volname "TailCarry ${VERSION}" \
   -srcfolder "$STAGE" \
   -ov \
   -format UDZO \

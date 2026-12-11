@@ -3,7 +3,7 @@ package peerapi
 import (
 	"strings"
 
-	"tsdrop/internal/tsclient"
+	"tailcarry/internal/tsclient"
 )
 
 // AllowList restricts which tailnet devices may send to us.

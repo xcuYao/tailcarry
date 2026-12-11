@@ -3,6 +3,8 @@
 Thumbs.db
 
 # Build artifacts
+/tailcarry
+/tailcarry-desktop
 /tsdrop
 /tsdrop-desktop
 /dist/
@@ -12,5 +14,6 @@ Thumbs.db
 *.dmg
 
 # Local runtime/test outputs
+.tailcarry/
 .tsdrop/
 messages.log

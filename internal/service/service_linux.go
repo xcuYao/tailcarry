@@ -12,13 +12,13 @@ import (
 
 func unitPath(system bool) (string, error) {
 	if system {
-		return "/etc/systemd/system/tsdrop.service", nil
+		return "/etc/systemd/system/tailcarry.service", nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".config", "systemd", "user", "tsdrop.service"), nil
+	return filepath.Join(home, ".config", "systemd", "user", "tailcarry.service"), nil
 }
 
 // Install writes a systemd unit (user by default, or system with --system)
@@ -42,7 +42,7 @@ func Install(opts Options) error {
 		wantedBy = "multi-user.target"
 	}
 	unit := fmt.Sprintf(`[Unit]
-Description=tsdrop Tailscale file and message drop service
+Description=TailCarry Tailscale file and message transfer service
 After=network-online.target tailscaled.service
 
 [Service]
@@ -67,12 +67,12 @@ WantedBy=%s
 	if out, err := exec.Command("systemctl", scArgs("daemon-reload")...).CombinedOutput(); err != nil {
 		return fmt.Errorf("systemctl daemon-reload: %v: %s", err, strings.TrimSpace(string(out)))
 	}
-	if out, err := exec.Command("systemctl", scArgs("enable", "--now", "tsdrop.service")...).CombinedOutput(); err != nil {
+	if out, err := exec.Command("systemctl", scArgs("enable", "--now", "tailcarry.service")...).CombinedOutput(); err != nil {
 		return fmt.Errorf("systemctl enable --now: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	fmt.Printf("installed systemd unit: %s\n", p)
 	if !opts.System {
-		fmt.Println("tip: run `sudo loginctl enable-linger $USER` so tsdrop keeps running after logout.")
+		fmt.Println("tip: run `sudo loginctl enable-linger $USER` so tailcarry keeps running after logout.")
 	}
 	return nil
 }
@@ -89,7 +89,7 @@ func Uninstall(system bool) error {
 		}
 		return append([]string{"--user"}, a...)
 	}
-	_ = exec.Command("systemctl", scArgs("disable", "--now", "tsdrop.service")...).Run()
+	_ = exec.Command("systemctl", scArgs("disable", "--now", "tailcarry.service")...).Run()
 	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 		return err
 	}

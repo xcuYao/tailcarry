@@ -1,5 +1,5 @@
-// Package config persists lightweight user preferences for tsdrop-desktop
-// in the OS user config directory.
+// Package config persists lightweight user preferences for tailcarry-desktop
+// in the OS user config directory, with automatic fallback to legacy tsdrop config.
 package config
 
 import (
@@ -20,14 +20,32 @@ func Path() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return filepath.Join(dir, "tailcarry", "config.json"), nil
+}
+
+// LegacyPath returns the legacy tsdrop config.json path for smooth migration.
+func LegacyPath() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
 	return filepath.Join(dir, "tsdrop", "config.json"), nil
 }
 
-// Load reads config.json; missing file returns an empty Config and nil error.
+// Load reads config.json; if the new TailCarry config does not exist yet, it
+// transparently falls back to the legacy tsdrop config so user preferences
+// (such as custom inbox path and SSH users) are preserved.
 func Load() (Config, error) {
 	p, err := Path()
 	if err != nil {
 		return Config{}, err
+	}
+	if _, statErr := os.Stat(p); os.IsNotExist(statErr) {
+		if legacy, lerr := LegacyPath(); lerr == nil {
+			if _, lstat := os.Stat(legacy); lstat == nil {
+				return LoadFrom(legacy)
+			}
+		}
 	}
 	return LoadFrom(p)
 }

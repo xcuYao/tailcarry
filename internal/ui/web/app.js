@@ -52,8 +52,8 @@
   }
 
   function peerStatus(p) {
-    if (p.ready) return { cls: "ready", label: "tsdrop 就绪" };
-    if (p.online) return { cls: "online", label: "在线 · 未运行 tsdrop" };
+    if (p.ready) return { cls: "ready", label: "TailCarry 就绪" };
+    if (p.online) return { cls: "online", label: "在线 · 未运行 TailCarry" };
     return { cls: "offline", label: "离线" };
   }
 
@@ -297,7 +297,7 @@
           : `${item.peer}：${item.text}`;
         showToast(summary);
         if ("Notification" in window && Notification.permission === "granted") {
-          new Notification("tsdrop", { body: summary });
+          new Notification("TailCarry", { body: summary });
         }
       }
       if (item.peer === state.selected) {

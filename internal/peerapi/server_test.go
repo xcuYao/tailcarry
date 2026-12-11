@@ -13,10 +13,10 @@ import (
 	"strings"
 	"testing"
 
-	"tsdrop/internal/events"
-	"tsdrop/internal/peerapi"
-	"tsdrop/internal/sender"
-	"tsdrop/internal/tsclient"
+	"tailcarry/internal/events"
+	"tailcarry/internal/peerapi"
+	"tailcarry/internal/sender"
+	"tailcarry/internal/tsclient"
 )
 
 func newTestServer(t *testing.T, allow string, trust func(netip.Addr) bool) (*httptest.Server, string, *tsclient.Fake) {

@@ -73,6 +73,9 @@ var ErrNotRunning = errors.New("tailscale is not running or not logged in")
 
 // FindCLI locates the tailscale CLI binary.
 func FindCLI() (string, error) {
+	if p := os.Getenv("TAILCARRY_TAILSCALE"); p != "" {
+		return p, nil
+	}
 	if p := os.Getenv("TSDROP_TAILSCALE"); p != "" {
 		return p, nil
 	}
@@ -101,7 +104,7 @@ func FindCLI() (string, error) {
 			return c, nil
 		}
 	}
-	return "", errors.New("tailscale CLI not found: install Tailscale, or set TSDROP_TAILSCALE to the tailscale binary path")
+	return "", errors.New("tailscale CLI not found: install Tailscale, or set TAILCARRY_TAILSCALE to the tailscale binary path")
 }
 
 // CLI implements Client by invoking the tailscale binary.

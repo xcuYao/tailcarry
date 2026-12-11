@@ -7,9 +7,9 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"tsdrop/internal/config"
-	"tsdrop/internal/events"
-	"tsdrop/internal/peerapi"
+	"tailcarry/internal/config"
+	"tailcarry/internal/events"
+	"tailcarry/internal/peerapi"
 )
 
 const (
@@ -128,11 +128,11 @@ func (a *desktopApp) renderSettingsPane(c *ui.Context, pal brandPalette) {
 				// Card 2: Version & Updater
 				ui.Column(c).FillWidth().Padding(16, 18).Radius(14).Border(1, pal.border).Background(pal.cardBg).Gap(12).Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
-						if a.logoBitmap != nil {
-							ui.Image(c, a.logoBitmap).Width(44).Height(44).Radius(10)
+						if bmp := a.logoBitmapFor(c.Theme().Dark); bmp != nil {
+							ui.Image(c, bmp).Width(44).Height(44).Radius(10)
 						}
 						ui.Column(c).Grow(1).Gap(3).Children(func() {
-							ui.Textf(c, "tsdrop  v%s", version).FontSize(15).Bold().TextColor(pal.text)
+							ui.Textf(c, "TailCarry  v%s", version).FontSize(15).Bold().TextColor(pal.text)
 							verDesc := "基于本机 Tailscale 的点对点文件与消息互传工具"
 							if a.availableUpdate != nil {
 								verDesc = fmt.Sprintf("发现新版本 %s，可一键下载并自动替换重启", a.availableUpdate.TagName)

@@ -31,13 +31,13 @@ func TestIsNewer(t *testing.T) {
 }
 
 func TestParseChecksums(t *testing.T) {
-	raw := "abcdef0123456789  tsdrop-desktop-windows-amd64.exe\n11223344  *dist/tsdrop-desktop-darwin-arm64\n"
+	raw := "abcdef0123456789  tailcarry-desktop-windows-amd64.exe\n11223344  *dist/tailcarry-desktop-darwin-arm64\n"
 	got := ParseChecksums(strings.NewReader(raw))
-	if got["tsdrop-desktop-windows-amd64.exe"] != "abcdef0123456789" {
-		t.Fatalf("unexpected windows hash: %q", got["tsdrop-desktop-windows-amd64.exe"])
+	if got["tailcarry-desktop-windows-amd64.exe"] != "abcdef0123456789" {
+		t.Fatalf("unexpected windows hash: %q", got["tailcarry-desktop-windows-amd64.exe"])
 	}
-	if got["tsdrop-desktop-darwin-arm64"] != "11223344" {
-		t.Fatalf("unexpected darwin hash: %q", got["tsdrop-desktop-darwin-arm64"])
+	if got["tailcarry-desktop-darwin-arm64"] != "11223344" {
+		t.Fatalf("unexpected darwin hash: %q", got["tailcarry-desktop-darwin-arm64"])
 	}
 }
 
@@ -67,7 +67,7 @@ func TestDownloadFileAndSHA(t *testing.T) {
 func TestCheckFromBaseRedirect(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/releases/latest" {
-			w.Header().Set("Location", "https://github.com/xcuYao/tsdrop/releases/tag/v0.6.0")
+			w.Header().Set("Location", "https://github.com/xcuYao/tailcarry/releases/tag/v0.8.0")
 			w.WriteHeader(http.StatusFound)
 			return
 		}
@@ -75,16 +75,16 @@ func TestCheckFromBaseRedirect(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	rel, err := checkFromBase(context.Background(), srv.URL, "tsdrop-desktop-darwin-arm64", "0.5.1")
+	rel, err := checkFromBase(context.Background(), srv.URL, "tailcarry-desktop-darwin-arm64", "0.7.0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rel == nil || rel.TagName != "v0.6.0" || !strings.HasSuffix(rel.ChecksumURL, "/releases/download/v0.6.0/checksums.txt") {
+	if rel == nil || rel.TagName != "v0.8.0" || rel.ChecksumURL != "https://github.com/xcuYao/tailcarry/releases/download/v0.8.0/checksums.txt" {
 		t.Fatalf("unexpected release: %+v", rel)
 	}
 
 	// Same version must return (nil, nil).
-	rel2, err := checkFromBase(context.Background(), srv.URL, "tsdrop-desktop-darwin-arm64", "0.6.0")
+	rel2, err := checkFromBase(context.Background(), srv.URL, "tailcarry-desktop-darwin-arm64", "0.8.0")
 	if err != nil || rel2 != nil {
 		t.Fatalf("expected up-to-date, got (%+v, %v)", rel2, err)
 	}

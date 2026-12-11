@@ -6,7 +6,7 @@ import (
 )
 
 func TestLoadSaveConfig(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "tsdrop", "config.json")
+	p := filepath.Join(t.TempDir(), "tailcarry", "config.json")
 	cfg, err := LoadFrom(p)
 	if err != nil || cfg.Inbox != "" {
 		t.Fatalf("missing file load = (%+v, %v)", cfg, err)

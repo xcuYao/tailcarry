@@ -1,85 +1,89 @@
 <p align="center">
-  <img src="./assets/icon.png" alt="tsdrop icon" width="96" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/icon-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="./assets/icon.png" />
+    <img src="./assets/icon.png" alt="TailCarry icon" width="96" />
+  </picture>
 </p>
 
-# tsdrop
+# TailCarry
 
 [English](./README.md) | **简体中文**
 
-在**同一个 Tailscale 网络（tailnet）**内的设备（macOS / Windows / Linux）之间互发**文件**和**文字消息**。
+在**同一个 Tailscale 网络（tailnet）**内的设备（macOS / Windows / Linux）之间互发**文件**和**文字消息**。*（原名 `tsdrop`）*
 
 - **依赖本机已安装并登录的 Tailscale**，不内置、不分发 Tailscale 安装包。
 - **支持跨账号与标签设备互传**：同一 tailnet 下不同账号或打了 `tag:*` 标签的服务器都可以直接互发（弥补 Taildrop 仅限同一用户的限制）。
-- **原生桌面版（`tsdrop-desktop`）**：基于 [MyGo](https://mygo.run) 的纯 Go 原生 GPU 桌面应用（macOS 走 Metal，Windows 走 Direct3D 11，无 WebView/Electron），支持菜单栏/系统托盘常驻、原生文件拖拽与系统通知。
-- **命令行 / 本地网页版（`tsdrop`）**：单文件后台服务，适合无桌面 Linux 服务器（文件自动落盘到 `~/tsdrop-inbox/`，消息追加写入 `messages.log`），也支持桌面浏览器界面（`http://127.0.0.1:7798`）。
+- **原生桌面版（`tailcarry-desktop`）**：基于 [MyGo](https://mygo.run) 的纯 Go 原生 GPU 桌面应用（macOS 走 Metal，Windows 走 Direct3D 11，无 WebView/Electron），支持菜单栏/系统托盘常驻、原生文件拖拽、剪贴板粘贴截图、Tailscale 工具箱（网络体检 / 内网共享 / SSH / 节点详情）与系统通知。
+- **命令行 / 本地网页版（`tailcarry`）**：单文件后台服务，适合无桌面 Linux 服务器（文件自动落盘到 `~/tailcarry-inbox/`，消息追加写入 `messages.log`），也支持桌面浏览器界面（`http://127.0.0.1:7798`）。
 
 ## 下载
 
 各平台预编译二进制可在 [GitHub Releases](https://github.com/xcuYao/tsdrop/releases/latest) 直接下载：
 
-- **原生桌面版**：`tsdrop-desktop-macos-arm64.dmg`（Apple Silicon / M 芯片）、`tsdrop-desktop-macos-amd64.dmg`（Intel Mac）、`tsdrop-desktop-windows-amd64.exe`
-- **CLI / 网页版**：`tsdrop-darwin-*`、`tsdrop-linux-*`、`tsdrop-windows-amd64.exe`
+- **原生桌面版**：`tailcarry-desktop-macos-arm64.dmg`（Apple Silicon / M 芯片）、`tailcarry-desktop-macos-amd64.dmg`（Intel Mac）、`tailcarry-desktop-windows-amd64.exe`
+- **CLI / 网页版**：`tailcarry-darwin-*`、`tailcarry-linux-*`、`tailcarry-windows-amd64.exe`
 
 ## 快速开始
 
 ### 1. 原生桌面版（macOS / Windows 推荐）
 
-下载并直接运行 `tsdrop-desktop`（Windows 为 `tsdrop-desktop-windows-amd64.exe`）：
+下载并直接运行 **TailCarry**（macOS 为 `TailCarry.app`，Windows 为 `tailcarry-desktop-windows-amd64.exe`）：
 - 自动监听本机 Tailscale IP 的 `7799` 端口，并在菜单栏/系统托盘常驻。
 - 点关闭按钮会隐藏到托盘继续后台接收；右键托盘图标可打开收件箱或退出。
-- 选中左侧设备后，直接拖拽文件或输入文字即可发送；点击收到的文件气泡可在 Finder / 资源管理器中定位文件。
-- 默认收件目录：`~/Downloads/tsdrop/`。
+- 选中左侧设备后，直接拖拽文件、粘贴截图（`Ctrl/Cmd+V`）或输入文字即可发送；点击收到的文件气泡可在 Finder / 资源管理器中定位文件。
+- 默认收件目录：`~/Downloads/TailCarry/`（原 `tsdrop` 老用户会自动沿用已有的 `~/Downloads/tsdrop/` 收件箱与配置，历史记录不会丢失）。
 
-### 2. 本地网页 / 命令行版（`tsdrop`）
+### 2. 本地网页 / 命令行版（`tailcarry`）
 
 macOS / Windows（自动打开本地网页 `http://127.0.0.1:7798`）：
 ```bash
-./tsdrop serve --open
+./tailcarry serve --open
 ```
 
 Linux（默认关闭网页界面，后台收件箱模式）：
 ```bash
-./tsdrop serve
+./tailcarry serve
 ```
 
 ### 3. 命令行发送与查看（发送端无需先运行 serve）
 
 ```bash
-# 查看同一 tailnet 里的设备，以及哪些正在运行 tsdrop
-tsdrop peers
+# 查看同一 tailnet 里的设备，以及哪些正在运行 TailCarry
+tailcarry peers
 
 # 发送文件（支持短名、MagicDNS 名或 100.x IP，支持多文件）
-tsdrop send my-nas ./report.pdf ./demo.zip
+tailcarry send my-nas ./report.pdf ./demo.zip
 
 # 发送文字消息
-tsdrop msg win-pc "下班了"
-echo "构建完成" | tsdrop msg my-mac -
+tailcarry msg win-pc "下班了"
+echo "构建完成" | tailcarry msg my-mac -
 
 # 查看或实时跟踪收件箱（适合 Linux 终端）
-tsdrop inbox
-tsdrop inbox -f
+tailcarry inbox
+tailcarry inbox -f
 ```
 
 ## 开机自启（CLI / Linux 服务器）
 
 ```bash
 # 安装为后台自启服务（macOS LaunchAgent / Linux systemd user / Windows 启动项）
-tsdrop service install
+tailcarry service install
 
 # Linux 安装为系统级服务：
-sudo tsdrop service install --system
+sudo tailcarry service install --system
 
 # 卸载
-tsdrop service uninstall
+tailcarry service uninstall
 ```
 
 ## 常用参数
 
 | 参数 | 默认值 | 说明 |
 |---|---|---|
-| `--inbox` | Mac/Win: `~/Downloads/tsdrop`<br>Linux: `~/tsdrop-inbox` | 收件目录 |
+| `--inbox` | Mac/Win: `~/Downloads/TailCarry`<br>Linux: `~/tailcarry-inbox` | 收件目录 |
 | `--port` | `7799` | 节点间通信端口（仅监听本机 Tailscale IP） |
-| `--ui` | Mac/Win: `127.0.0.1:7798`<br>Linux: `false` | 本地网页监听地址（仅 `tsdrop` CLI） |
+| `--ui` | Mac/Win: `127.0.0.1:7798`<br>Linux: `false` | 本地网页监听地址（仅 `tailcarry` CLI） |
 | `--allow` | 空（允许 tailnet 内所有设备） | 白名单，逗号分隔，支持设备名、`tag:server`、登录邮箱或 IP |
 | `--max-size` | `20GB` | 单文件大小上限（`0` 不限制） |
 
@@ -91,7 +95,7 @@ tsdrop service uninstall
   ```json
   {"action": "accept", "src": ["autogroup:member", "tag:home", "tag:server"], "dst": ["*:7799"]}
   ```
-- **自定义 Tailscale CLI 路径**：如果程序找不到 `tailscale`，可设置环境变量 `TSDROP_TAILSCALE=/path/to/tailscale`。
+- **自定义 Tailscale CLI 路径**：如果程序找不到 `tailscale`，可设置环境变量 `TAILCARRY_TAILSCALE=/path/to/tailscale`（兼容旧变量 `TSDROP_TAILSCALE`）。
 
 ## 从源码构建
 
