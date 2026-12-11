@@ -66,4 +66,14 @@ func TestParsePingLine(t *testing.T) {
 	if _, ok := ParsePingLine("timed out waiting for pong"); ok {
 		t.Fatal("expected timeout line not to parse")
 	}
+
+	// DERP-only output ends with "direct connection not established" (exit 1),
+	// but must still parse the last valid DERP pong.
+	derpOut := "pong from win-pc (100.64.0.11) via DERP(ubt) in 82ms\n" +
+		"pong from win-pc (100.64.0.11) via DERP(ubt) in 84ms\n" +
+		"2026/12/11 08:09:56 direct connection not established\n"
+	r4, ok := ParsePingOutput(derpOut)
+	if !ok || r4.Direct || r4.Relay != "ubt" || r4.Latency.Milliseconds() != 84 {
+		t.Fatalf("ParsePingOutput DERP fallback failed: %+v ok=%v", r4, ok)
+	}
 }

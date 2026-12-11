@@ -123,6 +123,17 @@ func NewCLI() (*CLI, error) {
 }
 
 func (c *CLI) run(ctx context.Context, args ...string) ([]byte, error) {
+	out, err := c.runRaw(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// runRaw runs the tailscale CLI and returns stdout even when the command exits
+// with a non-zero status (e.g. `tailscale ping` exits 1 when only DERP pongs
+// succeeded and no direct path was established).
+func (c *CLI) runRaw(ctx context.Context, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.Path, args...)
@@ -140,7 +151,7 @@ func (c *CLI) run(ctx context.Context, args ...string) ([]byte, error) {
 		if msg == "" {
 			msg = strings.TrimSpace(stdout.String())
 		}
-		return nil, fmt.Errorf("tailscale %s: %v: %s", strings.Join(args, " "), err, msg)
+		return stdout.Bytes(), fmt.Errorf("tailscale %s: %v: %s", strings.Join(args, " "), err, msg)
 	}
 	return stdout.Bytes(), nil
 }
@@ -298,27 +309,29 @@ func (c *CLI) whoisUncached(ctx context.Context, ip netip.Addr) (Peer, error) {
 // Ping measures latency and route (P2P direct vs DERP relay) to a peer IP.
 // It sends up to 3 pings and stops as soon as a direct path is established.
 func (c *CLI) Ping(ctx context.Context, ip netip.Addr) (PingResult, error) {
-	out, err := c.run(ctx, "ping", "-c", "3", "--timeout=3s", ip.String())
-	if len(out) == 0 && err != nil {
+	out, err := c.runRaw(ctx, "ping", "-c", "3", "--timeout=3s", ip.String())
+	if res, ok := ParsePingOutput(string(out)); ok {
+		return res, nil
+	}
+	if err != nil {
 		return PingResult{}, err
 	}
+	return PingResult{}, fmt.Errorf("no pong received from %s", ip)
+}
+
+// ParsePingOutput extracts the last valid pong line from `tailscale ping` output.
+func ParsePingOutput(out string) (PingResult, bool) {
 	var (
 		last PingResult
 		ok   bool
 	)
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(out, "\n") {
 		if res, parsed := ParsePingLine(line); parsed {
 			last = res
 			ok = true
 		}
 	}
-	if !ok {
-		if err != nil {
-			return PingResult{}, err
-		}
-		return PingResult{}, fmt.Errorf("no pong received from %s", ip)
-	}
-	return last, nil
+	return last, ok
 }
 
 // ParsePingLine parses a line of `tailscale ping` output, e.g.:
