@@ -39,6 +39,8 @@ func (f *Fake) Netcheck(context.Context) (NetcheckReport, error) {
 	return NetcheckReport{UDP: true, IPv4: "yes", NearestDERP: "fake"}, nil
 }
 
+func (f *Fake) DERPNodeIPs(context.Context) (map[string]string, error) { return nil, nil }
+
 func (f *Fake) ServeStatus(context.Context) ([]ServeEntry, error) { return nil, nil }
 func (f *Fake) ServeStart(context.Context, string, int, bool) error { return nil }
 func (f *Fake) ServeReset(context.Context) error                  { return nil }

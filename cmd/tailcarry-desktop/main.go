@@ -41,7 +41,7 @@ var trayIconLightPNG []byte
 //go:embed icon-tray-dark.png
 var trayIconDarkPNG []byte
 
-var version = "0.8.0"
+var version = "0.9.0"
 
 const (
 	paneChat     = "chat"
@@ -170,6 +170,7 @@ type desktopApp struct {
 	netcheckRunning  bool
 	netcheckErr      string
 	netcheckReport   *tsclient.NetcheckReport
+	globe            globeState
 	serveBusy        bool
 	serveUseHTTPS    bool
 	serveErr         string
@@ -288,6 +289,7 @@ func main() {
 		peerDetails:      map[string]tsclient.PeerDetail{},
 		sshUsers:         sshUsers,
 		localServers:     map[string]localFileSrv{},
+		globe:            newGlobeState(),
 		needScrollBottom: true,
 		offlineCollapsed: true,
 		pingResults:      map[string]pingState{},

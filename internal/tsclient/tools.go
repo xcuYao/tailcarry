@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/netip"
 	"sort"
 	"strings"
@@ -62,6 +63,62 @@ func (c *CLI) Netcheck(ctx context.Context) (NetcheckReport, error) {
 		return NetcheckReport{}, err
 	}
 	return rep, nil
+}
+
+// DERPNodeIPs runs `tailscale debug derp-map` and returns a map of lowercase
+// region code -> IPv4 address (falling back to resolving HostName if IPv4 is empty).
+// Used to geolocate custom/private DERP relays on the 3D globe.
+func (c *CLI) DERPNodeIPs(ctx context.Context) (map[string]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	out, err := c.run(ctx, "debug", "derp-map")
+	if err != nil {
+		return nil, err
+	}
+	return ParseDERPMapIPs(out), nil
+}
+
+// ParseDERPMapIPs parses the JSON output of `tailscale debug derp-map`.
+func ParseDERPMapIPs(raw []byte) map[string]string {
+	var dm struct {
+		Regions map[string]struct {
+			RegionCode string `json:"RegionCode"`
+			Nodes      []struct {
+				IPv4     string `json:"IPv4"`
+				HostName string `json:"HostName"`
+			} `json:"Nodes"`
+		} `json:"Regions"`
+	}
+	if err := json.Unmarshal(raw, &dm); err != nil {
+		return nil
+	}
+	res := map[string]string{}
+	for _, r := range dm.Regions {
+		code := strings.ToLower(strings.TrimSpace(r.RegionCode))
+		if code == "" || len(r.Nodes) == 0 {
+			continue
+		}
+		for _, n := range r.Nodes {
+			if ip := strings.TrimSpace(n.IPv4); ip != "" {
+				res[code] = ip
+				break
+			}
+			if h := strings.TrimSpace(n.HostName); h != "" {
+				if ips, err := net.LookupIP(h); err == nil {
+					for _, ip := range ips {
+						if v4 := ip.To4(); v4 != nil {
+							res[code] = v4.String()
+							break
+						}
+					}
+				}
+				if res[code] != "" {
+					break
+				}
+			}
+		}
+	}
+	return res
 }
 
 // ParseNetcheck parses the human-readable output of `tailscale netcheck`.

@@ -35,6 +35,7 @@ func (a *desktopApp) runNetcheckAsync() {
 			} else {
 				a.netcheckReport = &rep
 				a.statusText = fmt.Sprintf("网络体检完成 · 首选 DERP: %s", rep.NearestDERP)
+				a.resolveGlobeAsync(rep)
 			}
 			a.invalidate()
 		})
@@ -309,19 +310,6 @@ func (a *desktopApp) renderToolTab(c *ui.Context, key string, ic *ui.SVG, label 
 }
 
 func (a *desktopApp) renderNetcheckTab(c *ui.Context, pal brandPalette) {
-	// Action bar card
-	ui.Row(c).FillWidth().MinWidth(0).Padding(14, 16).Radius(14).Border(1, pal.border).Background(pal.cardBg).AlignItems(ui.Center).Gap(12).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Text(c, "本机网络与 NAT 穿透体检").FontSize(14).Bold().TextColor(pal.text)
-			ui.Text(c, "检测 UDP 连通性、NAT 类型（是否容易 P2P 直连）以及到所有 DERP 中继机房的实时延迟。").FontSize(12).TextColor(pal.muted).Wrap()
-		})
-		lbl := "开始体检"
-		if a.netcheckRunning {
-			lbl = "检测中…"
-		}
-		a.renderPillButton(c, "btn-netcheck", iconActivity, lbl, true, a.netcheckRunning, pal, a.runNetcheckAsync)
-	})
-
 	if a.netcheckErr != "" {
 		ui.Box(c).FillWidth().Padding(12, 14).Radius(10).Background(pal.coral.Alpha(0.12)).Border(1, pal.coral.Alpha(0.35)).Children(func() {
 			ui.Text(c, "体检出错："+a.netcheckErr).FontSize(12).TextColor(pal.coral).Wrap()
@@ -330,38 +318,64 @@ func (a *desktopApp) renderNetcheckTab(c *ui.Context, pal brandPalette) {
 
 	rep := a.netcheckReport
 	if rep == nil {
-		if !a.netcheckRunning {
-			ui.Box(c).FillWidth().Padding(32, 16).Center().Children(func() {
-				ui.Text(c, "点击右上角「开始体检」运行 tailscale netcheck").FontSize(13).TextColor(pal.muted)
+		ui.Row(c).FillWidth().MinWidth(0).Padding(16, 18).Radius(14).Border(1, pal.border).Background(pal.cardBg).AlignItems(ui.Center).Gap(12).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+				ui.Text(c, "本机网络与 NAT 穿透体检").FontSize(14).Bold().TextColor(pal.text)
+				ui.Text(c, "检测 UDP 连通性、NAT 类型以及到全球 DERP 中继机房的实时延迟。").FontSize(12).TextColor(pal.muted).Wrap()
 			})
-		}
+			lbl := "开始体检"
+			if a.netcheckRunning {
+				lbl = "检测中…"
+			}
+			a.renderPillButton(c, "btn-netcheck-init", iconActivity, lbl, true, a.netcheckRunning, pal, a.runNetcheckAsync)
+		})
 		return
 	}
 
-	// Summary grid
-	ui.Column(c).FillWidth().MinWidth(0).Padding(16, 18).Radius(14).Border(1, pal.border).Background(pal.cardBg).Gap(10).Children(func() {
-		ui.Text(c, "诊断摘要").FontSize(13).Bold().TextColor(pal.text)
-		udpStr, udpCol := "不可用", pal.coral
-		if rep.UDP {
-			udpStr, udpCol = "正常 (可打洞)", ui.Hex("#16a34a")
-		}
-		natStr, natCol := "锥形 NAT (易于 P2P 直连)", ui.Hex("#16a34a")
-		if rep.MappingVariesByDestIP {
-			natStr, natCol = "对称型 NAT (MappingVariesByDestIP)", ui.Hex("#d97706")
-		}
-		a.renderKVRow(c, "UDP 连通性", udpStr, udpCol, pal)
-		a.renderKVRow(c, "NAT 类型", natStr, natCol, pal)
-		a.renderKVRow(c, "首选 DERP", rep.NearestDERP, pal.primary, pal)
-		a.renderKVRow(c, "公网 IPv4", rep.IPv4, pal.text, pal)
-		a.renderKVRow(c, "IPv6 状态", rep.IPv6, pal.muted, pal)
+	// 1. Hero: 3D Interactive DERP Topology Globe right at the top
+	a.renderGlobeCard(c, pal)
+
+	// 2. Compact 1-row Diagnosis Summary Strip (4 metric tiles)
+	udpStr, udpCol := "不可用", pal.coral
+	if rep.UDP {
+		udpStr, udpCol = "正常 (可打洞)", ui.Hex("#16a34a")
+	}
+	natStr, natCol := "锥形 NAT", ui.Hex("#16a34a")
+	if rep.MappingVariesByDestIP {
+		natStr, natCol = "对称型 NAT", ui.Hex("#d97706")
+	}
+	ipv4Short := strings.TrimPrefix(strings.TrimSpace(rep.IPv4), "yes, ")
+	if ipv4Short == "" {
+		ipv4Short = "-"
+	}
+	ui.Row(c).FillWidth().MinWidth(0).Gap(10).Children(func() {
+		a.renderStatChip(c, "stat-udp", "UDP 连通性", udpStr, "", udpCol, pal)
+		a.renderStatChip(c, "stat-nat", "NAT 类型", natStr, "", natCol, pal)
+		a.renderStatChip(c, "stat-derp", "首选 DERP", rep.NearestDERP, "", pal.primary, pal)
+		a.renderStatChip(c, "stat-ip", "公网 IPv4", ipv4Short, "IPv6: "+rep.IPv6, pal.text, pal)
 	})
 
-	// DERP latency bars
-	ui.Column(c).FillWidth().MinWidth(0).Padding(16, 18).Radius(14).Border(1, pal.border).Background(pal.cardBg).Gap(8).Children(func() {
-		ui.Textf(c, "DERP 中继延迟排行 (%d 个节点)", len(rep.Regions)).FontSize(13).Bold().TextColor(pal.text)
+	// 3. DERP latency bars (clickable to focus the 3D globe on any relay)
+	ui.Column(c).FillWidth().MinWidth(0).Padding(16, 18).Radius(14).Border(1, pal.border).Background(pal.cardBg).Gap(6).Children(func() {
+		ui.Textf(c, "DERP 中继延迟排行 (%d 个节点 · 点击聚焦地球)", len(rep.Regions)).FontSize(13).Bold().TextColor(pal.text)
 		for _, r := range rep.Regions {
 			r := r
-			ui.Row(c.Key("derp-"+r.Code)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(10).Children(func() {
+			isSel := a.globe.selectedCode != "" && strings.EqualFold(a.globe.selectedCode, r.Code)
+			row := ui.Row(c.Key("derp-"+r.Code)).FillWidth().MinWidth(0).Padding(4, 6).Radius(7).AlignItems(ui.Center).Gap(10)
+			if isSel {
+				row.Background(pal.soft)
+			} else if row.Hovered() && r.Latency > 0 {
+				row.Background(pal.soft.Alpha(0.6))
+			}
+			if row.Clicked() && r.Latency > 0 {
+				for _, gn := range a.globe.nodes {
+					if strings.EqualFold(gn.Code, r.Code) {
+						a.focusGlobeOn(gn.Coord.Lat, gn.Coord.Lon, gn.Code)
+						break
+					}
+				}
+			}
+			row.Children(func() {
 				ui.Textf(c, "%s (%s)", r.Name, r.Code).Width(170).FontSize(12).TextColor(pal.text).SingleLine().MaxLines(1)
 				if r.Latency == 0 {
 					ui.Text(c, "不可达").FontSize(11).TextColor(pal.muted)
@@ -387,6 +401,22 @@ func (a *desktopApp) renderNetcheckTab(c *ui.Context, pal brandPalette) {
 				ui.Textf(c, "%.1f ms", ms).Width(62).FontSize(11).Bold().TextColor(barCol)
 			})
 		}
+	})
+}
+
+func (a *desktopApp) renderStatChip(c *ui.Context, key, label, val, tip string, valCol ui.Color, pal brandPalette) {
+	if val == "" {
+		val = "-"
+	}
+	chip := ui.Column(c.Key(key)).Grow(1).MinWidth(0).Padding(10, 12).Radius(12).
+		Border(1, pal.border).Background(pal.cardBg).Gap(3)
+	if tip != "" {
+		chip.Tooltip(tip)
+	}
+	chip.Children(func() {
+		ui.Text(c, label).FontSize(10.5).TextColor(pal.muted).SingleLine().MaxLines(1)
+		t := ui.Text(c.Key(key+"-v"), val).FontSize(12).Bold().TextColor(valCol).SingleLine().MaxLines(1).Selectable()
+		a.attachSelectCopyMenu(t, val, nil)
 	})
 }
 
