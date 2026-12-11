@@ -1184,7 +1184,7 @@ func (a *desktopApp) view(c *ui.Context) {
 					}
 				})
 				if hasPeer {
-					if peer.Online {
+					if peer.Online && !strings.EqualFold(peer.OS, "windows") {
 						sshBtn := ui.Row(c.Key("ssh-one")).Padding(4, 9).Radius(8).Gap(4).
 							AlignItems(ui.Center).Border(1, pal.border).Background(pal.cardBg)
 						if sshBtn.Hovered() {

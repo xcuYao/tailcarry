@@ -220,20 +220,15 @@ func (a *desktopApp) loadPeerDetailAsync(p peerItem) {
 }
 
 func (a *desktopApp) openPeerSSH(p peerItem) {
-	cli, ok := a.ts.(*tsclient.CLI)
-	if !ok || cli == nil {
-		a.statusText = "未找到本机 Tailscale CLI"
-		a.invalidate()
-		return
-	}
+	ip, ok := p.PrimaryIP()
 	target := p.Name
-	if ip, ok := p.PrimaryIP(); ok && target == "" {
+	if ok {
 		target = ip.String()
 	}
 	if user := strings.TrimSpace(a.sshUsers[p.Name]); user != "" {
 		target = user + "@" + target
 	}
-	if err := launchSSHTerminal(cli.Path, target); err != nil {
+	if err := launchSSHTerminal(target); err != nil {
 		a.statusText = "启动 SSH 终端失败：" + err.Error()
 	} else {
 		a.statusText = "已唤起系统终端连接 SSH：" + target
@@ -492,7 +487,7 @@ func (a *desktopApp) renderPeerDetailDrawer(c *ui.Context, peer peerItem, pal br
 				ui.Text(c, "加载中…").FontSize(11).TextColor(pal.muted)
 			}
 			ui.Spacer(c)
-			if peer.Online {
+			if peer.Online && !strings.EqualFold(peer.OS, "windows") {
 				user := a.sshUsers[peer.Name]
 				ui.Text(c, "SSH 用户:").FontSize(11).TextColor(pal.muted)
 				if ui.TextInput(c.Key("ssh-user-"+peer.Name), &user).Width(96).Placeholder("默认当前用户").Changed() {

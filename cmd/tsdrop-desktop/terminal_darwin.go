@@ -8,9 +8,11 @@ import (
 	"strings"
 )
 
-// launchSSHTerminal opens macOS Terminal.app and runs `tailscale ssh <target>`.
-func launchSSHTerminal(tailscaleCLI, target string) error {
-	cmdStr := fmt.Sprintf("'%s' ssh '%s'", escapeSingleQuotes(tailscaleCLI), escapeSingleQuotes(target))
+// launchSSHTerminal opens macOS Terminal.app and runs the system `ssh` client.
+// Using regular `ssh` works with both Tailscale SSH servers and standard
+// OpenSSH, and avoids the macOS App Store Tailscale.app sandbox restriction.
+func launchSSHTerminal(target string) error {
+	cmdStr := fmt.Sprintf("ssh '%s'", escapeSingleQuotes(target))
 	script := fmt.Sprintf(`tell application "Terminal"
 	activate
 	do script %q
