@@ -345,7 +345,7 @@ func ParsePingOutput(out string) (PingResult, bool) {
 
 // ParsePingLine parses a line of `tailscale ping` output, e.g.:
 //
-//	pong from ds920plus (100.97.125.62) via 171.11.1.210:25574 in 34ms
+//	pong from my-nas (100.64.0.12) via 198.51.100.10:25574 in 34ms
 //	pong from my-server (100.64.0.13) via DERP(hkg) in 58ms
 func ParsePingLine(line string) (PingResult, bool) {
 	line = strings.TrimSpace(line)
