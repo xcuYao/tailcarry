@@ -34,3 +34,15 @@ func (f *Fake) WhoIs(_ context.Context, ip netip.Addr) (Peer, error) {
 func (f *Fake) Ping(_ context.Context, ip netip.Addr) (PingResult, error) {
 	return PingResult{Direct: true, Endpoint: ip.String() + ":41641"}, nil
 }
+
+func (f *Fake) Netcheck(context.Context) (NetcheckReport, error) {
+	return NetcheckReport{UDP: true, IPv4: "yes", NearestDERP: "fake"}, nil
+}
+
+func (f *Fake) ServeStatus(context.Context) ([]ServeEntry, error) { return nil, nil }
+func (f *Fake) ServeStart(context.Context, string, int) error     { return nil }
+func (f *Fake) ServeReset(context.Context) error                  { return nil }
+func (f *Fake) WhoIsDetail(_ context.Context, ip netip.Addr) (PeerDetail, error) {
+	p, err := f.WhoIs(context.Background(), ip)
+	return PeerDetail{Peer: p}, err
+}

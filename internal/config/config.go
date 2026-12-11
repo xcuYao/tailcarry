@@ -10,7 +10,8 @@ import (
 
 // Config holds user-configurable settings.
 type Config struct {
-	Inbox string `json:"inbox,omitempty"`
+	Inbox    string            `json:"inbox,omitempty"`
+	SSHUsers map[string]string `json:"sshUsers,omitempty"`
 }
 
 // Path returns the config.json path inside os.UserConfigDir().

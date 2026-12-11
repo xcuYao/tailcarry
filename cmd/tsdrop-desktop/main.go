@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -34,7 +35,13 @@ var appIconPNG []byte
 //go:embed icon-tray.png
 var trayIconPNG []byte
 
-var version = "0.5.4"
+var version = "0.6.0"
+
+const (
+	paneChat     = "chat"
+	paneTools    = "tools"
+	paneSettings = "settings"
+)
 
 // Brand palette derived from the tsdrop pigeon icon:
 // warm taupe brown (#A6896F / #8B6D54), coral red corner (#E85D4A), warm cream (#FAF7F2).
@@ -98,6 +105,11 @@ type pingState struct {
 	Err      string
 }
 
+type localFileSrv struct {
+	srv *http.Server
+	dir string
+}
+
 type transferState struct {
 	ID       string
 	Peer     string
@@ -140,7 +152,22 @@ type desktopApp struct {
 	needScrollBottom bool
 	logoBitmap       *ui.Bitmap
 	quitting         bool
-	showSettings     bool
+	activePane       string
+	toolsTab         int
+	showPeerDetail   bool
+	detailLoading    bool
+	peerDetails      map[string]tsclient.PeerDetail
+	sshUsers         map[string]string
+	netcheckRunning  bool
+	netcheckErr      string
+	netcheckReport   *tsclient.NetcheckReport
+	serveBusy        bool
+	serveErr         string
+	serveTarget      string
+	servePort        string
+	serveEntries     []tsclient.ServeEntry
+	localServeMu     sync.Mutex
+	localServers     map[string]localFileSrv
 	onlineCollapsed  bool
 	offlineCollapsed bool
 	self             tsclient.Peer
@@ -181,13 +208,18 @@ func main() {
 	allowFlag := flag.String("allow", "", "comma-separated allowlist of peer names, tags, logins, or IPs")
 	flag.Parse()
 
+	savedCfg, _ := config.Load()
 	chosenInbox := *inboxFlag
 	if chosenInbox == "" {
-		if cfg, err := config.Load(); err == nil && cfg.Inbox != "" {
-			chosenInbox = cfg.Inbox
+		if savedCfg.Inbox != "" {
+			chosenInbox = savedCfg.Inbox
 		} else {
 			chosenInbox = defaultInbox()
 		}
+	}
+	sshUsers := savedCfg.SSHUsers
+	if sshUsers == nil {
+		sshUsers = map[string]string{}
 	}
 	absInbox, err := filepath.Abs(chosenInbox)
 	if err != nil {
@@ -215,6 +247,10 @@ func main() {
 		ctx:              ctx,
 		cancel:           cancel,
 		logoBitmap:       logoBmp,
+		activePane:       paneChat,
+		peerDetails:      map[string]tsclient.PeerDetail{},
+		sshUsers:         sshUsers,
+		localServers:     map[string]localFileSrv{},
 		needScrollBottom: true,
 		offlineCollapsed: true,
 		pingResults:      map[string]pingState{},
@@ -247,6 +283,7 @@ func main() {
 	mygo.App.SetName("tsdrop")
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		app.quitting = true
+		app.stopAllLocalFileServers()
 		cancel()
 	})
 	mygo.App.WhenReady(app.onReady)
@@ -303,8 +340,13 @@ func (a *desktopApp) setupTray() {
 	menu := mygo.NewMenu([]*mygo.MenuItem{
 		{Label: "显示 tsdrop 窗口", Click: func(*mygo.MenuItem, *mygo.Window) { a.showWindow() }},
 		{Label: "打开收件箱", Click: func(*mygo.MenuItem, *mygo.Window) { _ = mygo.Shell.OpenPath(a.inbox) }},
+		{Label: "工具箱", Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.activePane = paneTools
+			a.showWindow()
+			a.invalidate()
+		}},
 		{Label: "设置", Click: func(*mygo.MenuItem, *mygo.Window) {
-			a.showSettings = true
+			a.activePane = paneSettings
 			a.showWindow()
 			a.invalidate()
 		}},
@@ -857,6 +899,23 @@ func (a *desktopApp) pingAllOnlineAsync() {
 	}()
 }
 
+func (a *desktopApp) setSSHUser(peerName, user string) {
+	if a.sshUsers == nil {
+		a.sshUsers = map[string]string{}
+	}
+	user = strings.TrimSpace(user)
+	if user == "" {
+		delete(a.sshUsers, peerName)
+	} else {
+		a.sshUsers[peerName] = user
+	}
+	cfg := config.Config{SSHUsers: a.sshUsers}
+	if a.inbox != defaultInbox() {
+		cfg.Inbox = a.inbox
+	}
+	_ = config.Save(cfg)
+}
+
 func (a *desktopApp) invalidate() {
 	if a.win != nil {
 		a.win.Invalidate()
@@ -1012,27 +1071,57 @@ func (a *desktopApp) view(c *ui.Context) {
 			})
 
 			ui.Divider(c)
-			ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).Grow(1).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Padding(8, 10).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Grow(1).Gap(6).AlignItems(ui.Center).Children(func() {
 					legendDot(c, ui.Hex("#16a34a"), "就绪", pal.muted)
 					legendDot(c, ui.Hex("#d97706"), "未装", pal.muted)
-					legendDot(c, ui.Hex("#94a3b8"), "离线", pal.muted)
 				})
-				setBtn := ui.Row(c.Key("open-settings")).Padding(5, 9).Radius(8).Gap(5).AlignItems(ui.Center)
-				if a.showSettings {
+				toolsBtn := ui.Row(c.Key("open-tools")).Padding(5, 8).Radius(8).Gap(4).AlignItems(ui.Center)
+				if a.activePane == paneTools {
+					toolsBtn.Background(pal.soft).Border(1, pal.primary.Alpha(0.5))
+				} else if toolsBtn.Hovered() {
+					toolsBtn.Background(pal.soft)
+				}
+				if toolsBtn.Clicked() {
+					if a.activePane == paneTools {
+						a.activePane = paneChat
+					} else {
+						a.activePane = paneTools
+						if a.toolsTab == 0 && a.netcheckReport == nil && !a.netcheckRunning {
+							a.runNetcheckAsync()
+						} else if a.toolsTab == 1 {
+							a.refreshServeAsync()
+						}
+					}
+				}
+				toolsBtn.Children(func() {
+					icCol := pal.muted
+					if a.activePane == paneTools {
+						icCol = pal.primary
+					}
+					ui.Icon(c, iconWrench).Width(13).Height(13).TextColor(icCol)
+					ui.Text(c, "工具").FontSize(11).Bold().TextColor(pal.text)
+				})
+
+				setBtn := ui.Row(c.Key("open-settings")).Padding(5, 8).Radius(8).Gap(4).AlignItems(ui.Center)
+				if a.activePane == paneSettings {
 					setBtn.Background(pal.soft).Border(1, pal.primary.Alpha(0.5))
 				} else if setBtn.Hovered() {
 					setBtn.Background(pal.soft)
 				}
 				if setBtn.Clicked() {
-					a.showSettings = !a.showSettings
+					if a.activePane == paneSettings {
+						a.activePane = paneChat
+					} else {
+						a.activePane = paneSettings
+					}
 				}
 				setBtn.Children(func() {
 					icCol := pal.muted
-					if a.showSettings {
+					if a.activePane == paneSettings {
 						icCol = pal.primary
 					}
-					ui.Icon(c, iconSettings).Width(14).Height(14).TextColor(icCol)
+					ui.Icon(c, iconSettings).Width(13).Height(13).TextColor(icCol)
 					ui.Text(c, "设置").FontSize(11).Bold().TextColor(pal.text)
 					if a.availableUpdate != nil {
 						ui.Box(c).Width(6).Height(6).Radius(3).Background(pal.coral)
@@ -1041,9 +1130,13 @@ func (a *desktopApp) view(c *ui.Context) {
 			})
 		})
 
-		// Right pane: either Settings or Chat
-		if a.showSettings {
+		// Right pane: Settings, Toolbox, or Chat
+		if a.activePane == paneSettings {
 			a.renderSettingsPane(c, pal)
+			return
+		}
+		if a.activePane == paneTools {
+			a.renderToolsPane(c, pal)
 			return
 		}
 
@@ -1092,6 +1185,37 @@ func (a *desktopApp) view(c *ui.Context) {
 				})
 				if hasPeer {
 					if peer.Online {
+						sshBtn := ui.Row(c.Key("ssh-one")).Padding(4, 9).Radius(8).Gap(4).
+							AlignItems(ui.Center).Border(1, pal.border).Background(pal.cardBg)
+						if sshBtn.Hovered() {
+							sshBtn.Background(pal.soft)
+						}
+						if sshBtn.Clicked() {
+							a.openPeerSSH(peer)
+						}
+						sshBtn.Children(func() {
+							ui.Icon(c, iconTerminal).Width(13).Height(13).TextColor(pal.primary)
+							ui.Text(c, "SSH").FontSize(11).TextColor(pal.text)
+						})
+					}
+					detBtn := ui.Row(c.Key("detail-one")).Padding(4, 9).Radius(8).Gap(4).
+						AlignItems(ui.Center).Border(1, pal.border).Background(pal.cardBg)
+					if a.showPeerDetail {
+						detBtn.Background(pal.soft).Border(1, pal.primary.Alpha(0.5))
+					} else if detBtn.Hovered() {
+						detBtn.Background(pal.soft)
+					}
+					if detBtn.Clicked() {
+						a.showPeerDetail = !a.showPeerDetail
+						if a.showPeerDetail {
+							a.loadPeerDetailAsync(peer)
+						}
+					}
+					detBtn.Children(func() {
+						ui.Icon(c, iconInfo).Width(13).Height(13).TextColor(pal.primary)
+						ui.Text(c, "详情").FontSize(11).TextColor(pal.text)
+					})
+					if peer.Online {
 						ps := a.pingResults[peer.Name]
 						pBtn := ui.Row(c.Key("ping-one")).Padding(4, 9).Radius(8).Gap(4).
 							AlignItems(ui.Center).Border(1, pal.border).Background(pal.cardBg)
@@ -1117,6 +1241,9 @@ func (a *desktopApp) view(c *ui.Context) {
 				}
 			})
 			ui.Divider(c)
+			if hasPeer && a.showPeerDetail {
+				a.renderPeerDetailDrawer(c, peer, pal)
+			}
 
 			// Timeline
 			if a.needScrollBottom {
@@ -1499,7 +1626,7 @@ func (a *desktopApp) renderPeerGroup(c *ui.Context, key, title string, list []pe
 	}
 	for _, p := range list {
 		p := p
-		active := !a.showSettings && p.Name == a.selected
+		active := a.activePane == paneChat && p.Name == a.selected
 		row := ui.Row(c.Key("peer-" + p.Name)).FillWidth().Padding(8, 10).Radius(9).Gap(9).AlignItems(ui.Center)
 		if active {
 			row.Background(pal.mainBg).Border(1, pal.primary.Alpha(0.45))
@@ -1509,8 +1636,11 @@ func (a *desktopApp) renderPeerGroup(c *ui.Context, key, title string, list []pe
 		if row.Clicked() {
 			a.selected = p.Name
 			a.unread[p.Name] = 0
-			a.showSettings = false
+			a.activePane = paneChat
 			a.needScrollBottom = true
+			if a.showPeerDetail {
+				a.loadPeerDetailAsync(p)
+			}
 		}
 		row.Children(func() {
 			ui.Box(c).Width(9).Height(9).Radius(5).Background(peerDotColor(p))

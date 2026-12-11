@@ -60,7 +60,7 @@ func (a *desktopApp) applyNewInbox(dir string, saveCustom bool) {
 		return
 	}
 
-	cfg := config.Config{}
+	cfg := config.Config{SSHUsers: a.sshUsers}
 	if saveCustom {
 		cfg.Inbox = abs
 	}
@@ -101,7 +101,7 @@ func (a *desktopApp) renderSettingsPane(c *ui.Context, pal brandPalette) {
 				backBtn.Background(pal.soft)
 			}
 			if backBtn.Clicked() {
-				a.showSettings = false
+				a.activePane = paneChat
 			}
 			backBtn.Children(func() {
 				ui.Icon(c, iconArrowLeft).Width(14).Height(14).TextColor(pal.text)

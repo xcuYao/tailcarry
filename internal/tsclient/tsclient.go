@@ -61,6 +61,11 @@ type Client interface {
 	Peers(ctx context.Context) ([]Peer, error) // all peers, excluding self
 	WhoIs(ctx context.Context, ip netip.Addr) (Peer, error)
 	Ping(ctx context.Context, ip netip.Addr) (PingResult, error)
+	Netcheck(ctx context.Context) (NetcheckReport, error)
+	ServeStatus(ctx context.Context) ([]ServeEntry, error)
+	ServeStart(ctx context.Context, target string, httpsPort int) error
+	ServeReset(ctx context.Context) error
+	WhoIsDetail(ctx context.Context, ip netip.Addr) (PeerDetail, error)
 }
 
 // ErrNotRunning is returned when Tailscale is installed but not connected.
@@ -166,15 +171,19 @@ type statusJSON struct {
 }
 
 type peerStatus struct {
-	HostName     string   `json:"HostName"`
-	DNSName      string   `json:"DNSName"`
-	OS           string   `json:"OS"`
-	TailscaleIPs []string `json:"TailscaleIPs"`
-	Online       bool     `json:"Online"`
-	UserID       int64    `json:"UserID"`
-	Tags         []string `json:"Tags"`
-	CurAddr      string   `json:"CurAddr"`
-	Relay        string   `json:"Relay"`
+	HostName      string   `json:"HostName"`
+	DNSName       string   `json:"DNSName"`
+	OS            string   `json:"OS"`
+	TailscaleIPs  []string `json:"TailscaleIPs"`
+	Online        bool     `json:"Online"`
+	UserID        int64    `json:"UserID"`
+	Tags          []string `json:"Tags"`
+	CurAddr       string   `json:"CurAddr"`
+	Relay         string   `json:"Relay"`
+	TxBytes       int64    `json:"TxBytes"`
+	RxBytes       int64    `json:"RxBytes"`
+	LastHandshake string   `json:"LastHandshake"`
+	LastSeen      string   `json:"LastSeen"`
 }
 
 func (c *CLI) status(ctx context.Context) (*statusJSON, error) {
