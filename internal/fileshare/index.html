@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.RootName}} — tsdrop</title>
+<style>
+:root {
+  --bg: #faf7f2;
+  --card: #ffffff;
+  --soft: #f3ece4;
+  --border: #e8dfd5;
+  --text: #2d241e;
+  --muted: #8a7b6e;
+  --accent: #8b6d54;
+  --accent-hover: #755a44;
+  --coral: #e85d4a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141210;
+    --card: #1d1917;
+    --soft: #2a2420;
+    --border: #332d28;
+    --text: #f2ece6;
+    --muted: #9e9287;
+    --accent: #a6896f;
+    --accent-hover: #b89b82;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+  line-height: 1.5;
+}
+.wrap {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 28px 20px 56px;
+}
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.crumbs a {
+  color: var(--text);
+  text-decoration: none;
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+.crumbs a:hover { background: var(--soft); color: var(--accent); }
+.crumbs .sep { color: var(--muted); font-weight: 400; }
+.search {
+  width: 240px;
+  max-width: 100%;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+.search:focus { border-color: var(--accent); }
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 2px 10px rgba(45, 36, 30, 0.04);
+}
+.list-head, .row {
+  display: grid;
+  grid-template-columns: 1fr 100px 150px 76px;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 18px;
+}
+.list-head {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--soft);
+  border-bottom: 1px solid var(--border);
+}
+.row {
+  border-bottom: 1px solid var(--border);
+  transition: background 0.12s;
+}
+.row:last-child { border-bottom: none; }
+.row:hover { background: var(--soft); }
+.name-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.ico {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  color: var(--accent);
+}
+.name-link {
+  color: var(--text);
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.name-link:hover { color: var(--accent); text-decoration: underline; }
+.meta { font-size: 12px; color: var(--muted); }
+.actions { display: flex; justify-content: flex-end; gap: 6px; }
+.btn-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  text-decoration: none;
+  cursor: pointer;
+}
+.btn-ic:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
+.empty {
+  padding: 48px 20px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+}
+.foot {
+  margin-top: 14px;
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--muted);
+}
+/* Lightbox */
+.lb {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 12, 10, 0.86);
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  z-index: 999;
+  padding: 24px;
+}
+.lb.open { display: flex; }
+.lb img {
+  max-width: 90vw;
+  max-height: 78vh;
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(0,0,0,0.45);
+}
+.lb-bar {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #f2ece6;
+  font-size: 13px;
+}
+.lb-btn {
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(255,255,255,0.22);
+  background: rgba(255,255,255,0.1);
+  color: #fff;
+  text-decoration: none;
+  cursor: pointer;
+  font-size: 13px;
+}
+.lb-btn:hover { background: rgba(255,255,255,0.22); }
+@media (max-width: 680px) {
+  .list-head, .row { grid-template-columns: 1fr 80px 44px; }
+  .hide-sm { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <nav class="crumbs">
+      {{range $i, $c := .Crumbs}}
+        {{if $i}}<span class="sep">/</span>{{end}}
+        <a href="{{$c.Href}}">{{$c.Name}}</a>
+      {{end}}
+    </nav>
+    <input id="q" class="search" type="search" placeholder="筛选当前目录文件…" autocomplete="off">
+  </div>
+
+  <div class="card">
+    <div class="list-head">
+      <div>名称</div>
+      <div>大小</div>
+      <div class="hide-sm">修改时间</div>
+      <div style="text-align:right">操作</div>
+    </div>
+    <div id="rows"></div>
+  </div>
+
+  <div class="foot">
+    <span id="stat">共 {{.Count}} 项</span>
+    <span>Shared via tsdrop</span>
+  </div>
+</div>
+
+<div id="lb" class="lb" onclick="if(event.target===this)closeLB()">
+  <img id="lb-img" alt="">
+  <div class="lb-bar">
+    <button class="lb-btn" onclick="stepLB(-1)">上一张</button>
+    <span id="lb-name"></span>
+    <button class="lb-btn" onclick="stepLB(1)">下一张</button>
+    <a id="lb-dl" class="lb-btn" download>下载</a>
+    <button class="lb-btn" onclick="closeLB()">关闭</button>
+  </div>
+</div>
+
+<script>
+const ENTRIES = {{.EntriesJ}};
+const ICONS = {
+  dir: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>',
+  image: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>',
+  archive: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>',
+  video: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="14" x="3" y="5" rx="2"/><path d="m10 9 5 3-5 3z"/></svg>',
+  audio: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
+  doc: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8M16 13H8M16 17H8"/></svg>',
+  file: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>',
+  dl: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>'
+};
+
+const images = ENTRIES.filter(e => e.isImage);
+let curImg = -1;
+
+function esc(s) {
+  return s.replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+function render(filter) {
+  const kw = (filter || '').trim().toLowerCase();
+  const list = kw ? ENTRIES.filter(e => e.name.toLowerCase().includes(kw)) : ENTRIES;
+  const rows = document.getElementById('rows');
+  document.getElementById('stat').textContent = kw ? `匹配 ${list.length} / ${ENTRIES.length} 项` : `共 ${ENTRIES.length} 项`;
+  if (!list.length) {
+    rows.innerHTML = '<div class="empty">当前目录下没有匹配的文件</div>';
+    return;
+  }
+  rows.innerHTML = list.map(e => {
+    const ic = ICONS[e.kind] || ICONS.file;
+    const linkAttr = e.isImage
+      ? `href="${e.href}" onclick="openLB('${esc(e.rawUrl)}');return false;"`
+      : `href="${e.href}"`;
+    const dlBtn = e.isDir ? '' : `<a class="btn-ic" title="下载" href="${e.href}?download=1">${ICONS.dl}</a>`;
+    return `<div class="row">
+      <div class="name-cell">${ic}<a class="name-link" ${linkAttr} title="${esc(e.name)}">${esc(e.name)}</a></div>
+      <div class="meta">${esc(e.sizeStr)}</div>
+      <div class="meta hide-sm">${esc(e.modTime)}</div>
+      <div class="actions">${dlBtn}</div>
+    </div>`;
+  }).join('');
+}
+
+function openLB(rawUrl) {
+  curImg = images.findIndex(x => x.rawUrl === rawUrl);
+  if (curImg < 0) return;
+  showLB();
+}
+function showLB() {
+  const it = images[curImg];
+  if (!it) return;
+  document.getElementById('lb-img').src = it.rawUrl;
+  document.getElementById('lb-name').textContent = `${it.name} (${curImg + 1}/${images.length})`;
+  document.getElementById('lb-dl').href = it.rawUrl + '?download=1';
+  document.getElementById('lb').classList.add('open');
+}
+function stepLB(d) {
+  if (!images.length) return;
+  curImg = (curImg + d + images.length) % images.length;
+  showLB();
+}
+function closeLB() {
+  document.getElementById('lb').classList.remove('open');
+  document.getElementById('lb-img').src = '';
+}
+document.addEventListener('keydown', e => {
+  if (!document.getElementById('lb').classList.contains('open')) return;
+  if (e.key === 'Escape') closeLB();
+  if (e.key === 'ArrowLeft') stepLB(-1);
+  if (e.key === 'ArrowRight') stepLB(1);
+});
+document.getElementById('q').addEventListener('input', e => render(e.target.value));
+render('');
+</script>
+</body>
+</html>

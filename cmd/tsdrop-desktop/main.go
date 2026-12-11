@@ -35,7 +35,7 @@ var appIconPNG []byte
 //go:embed icon-tray.png
 var trayIconPNG []byte
 
-var version = "0.6.1"
+var version = "0.7.0"
 
 const (
 	paneChat     = "chat"
@@ -967,7 +967,7 @@ func (a *desktopApp) view(c *ui.Context) {
 								ui.Text(c, lbl).FontSize(10).Bold().TextColor(ui.Hex("#ffffff"))
 							})
 						} else {
-							verBtn := ui.Box(c.Key("ver-btn")).Padding(2, 6).Radius(6)
+							verBtn := ui.Box(c.Key("ver-btn")).Padding(2, 6).Radius(6).Tooltip("点击检查更新")
 							if verBtn.Hovered() && !a.checkingUpdate {
 								verBtn.Background(pal.soft)
 							}
@@ -995,44 +995,46 @@ func (a *desktopApp) view(c *ui.Context) {
 				})
 			})
 
-			// Sidebar action buttons: Refresh / Speed Test / Inbox
+			// Sidebar action buttons: Refresh / Speed Test / Inbox (icon-only with hover tooltip)
 			ui.Row(c).Padding(0, 12, 10, 12).Gap(6).Children(func() {
-				refreshBtn := ui.Row(c.Key("refresh")).Grow(1).Padding(6, 6).Radius(8).Gap(4).
-					AlignItems(ui.Center).Justify(ui.Center).Border(1, pal.border).Background(pal.mainBg)
-				if refreshBtn.Hovered() && !a.refreshing {
+				refreshTip := "刷新设备列表"
+				if a.refreshing {
+					refreshTip = "正在刷新设备…"
+				}
+				refreshBtn := ui.Box(c.Key("refresh")).Grow(1).Height(30).Radius(8).Center().
+					Border(1, pal.border).Background(pal.mainBg).Tooltip(refreshTip)
+				if a.refreshing {
+					refreshBtn.Opacity(0.5)
+				} else if refreshBtn.Hovered() {
 					refreshBtn.Background(pal.soft)
 				}
 				if refreshBtn.Clicked() && !a.refreshing {
 					a.refreshPeersAsync()
 				}
 				refreshBtn.Children(func() {
-					ui.Icon(c, iconRefresh).Width(13).Height(13).TextColor(pal.primary)
-					lbl := "刷新"
-					if a.refreshing {
-						lbl = "刷新中"
-					}
-					ui.Text(c, lbl).FontSize(11).TextColor(pal.text)
+					ui.Icon(c, iconRefresh).Width(15).Height(15).TextColor(pal.primary)
 				})
 
-				pingBtn := ui.Row(c.Key("ping-all")).Grow(1).Padding(6, 6).Radius(8).Gap(4).
-					AlignItems(ui.Center).Justify(ui.Center).Border(1, pal.border).Background(pal.mainBg)
-				if pingBtn.Hovered() && !a.pingingAll {
+				pingTip := "全员测速 (P2P / DERP)"
+				if a.pingingAll {
+					pingTip = "正在测速…"
+				}
+				pingBtn := ui.Box(c.Key("ping-all")).Grow(1).Height(30).Radius(8).Center().
+					Border(1, pal.border).Background(pal.mainBg).Tooltip(pingTip)
+				if a.pingingAll {
+					pingBtn.Opacity(0.5)
+				} else if pingBtn.Hovered() {
 					pingBtn.Background(pal.soft)
 				}
 				if pingBtn.Clicked() && !a.pingingAll {
 					a.pingAllOnlineAsync()
 				}
 				pingBtn.Children(func() {
-					ui.Icon(c, iconGauge).Width(13).Height(13).TextColor(pal.primary)
-					lbl := "测速"
-					if a.pingingAll {
-						lbl = "测速中"
-					}
-					ui.Text(c, lbl).FontSize(11).TextColor(pal.text)
+					ui.Icon(c, iconGauge).Width(15).Height(15).TextColor(pal.primary)
 				})
 
-				inboxBtn := ui.Row(c.Key("inbox")).Grow(1).Padding(6, 6).Radius(8).Gap(4).
-					AlignItems(ui.Center).Justify(ui.Center).Border(1, pal.border).Background(pal.mainBg)
+				inboxBtn := ui.Box(c.Key("inbox")).Grow(1).Height(30).Radius(8).Center().
+					Border(1, pal.border).Background(pal.mainBg).Tooltip("打开收件箱")
 				if inboxBtn.Hovered() {
 					inboxBtn.Background(pal.soft)
 				}
@@ -1040,8 +1042,7 @@ func (a *desktopApp) view(c *ui.Context) {
 					_ = mygo.Shell.OpenPath(a.inbox)
 				}
 				inboxBtn.Children(func() {
-					ui.Icon(c, iconFolder).Width(13).Height(13).TextColor(pal.primary)
-					ui.Text(c, "收件箱").FontSize(11).TextColor(pal.text)
+					ui.Icon(c, iconFolder).Width(15).Height(15).TextColor(pal.primary)
 				})
 			})
 
@@ -1077,13 +1078,7 @@ func (a *desktopApp) view(c *ui.Context) {
 					legendDot(c, ui.Hex("#16a34a"), "就绪", pal.muted)
 					legendDot(c, ui.Hex("#d97706"), "未装", pal.muted)
 				})
-				toolsBtn := ui.Row(c.Key("open-tools")).Padding(5, 8).Radius(8).Gap(4).AlignItems(ui.Center)
-				if a.activePane == paneTools {
-					toolsBtn.Background(pal.soft).Border(1, pal.primary.Alpha(0.5))
-				} else if toolsBtn.Hovered() {
-					toolsBtn.Background(pal.soft)
-				}
-				if toolsBtn.Clicked() {
+				a.renderIconButton(c, "open-tools", iconWrench, "Tailscale 工具箱", a.activePane == paneTools, false, false, pal, func() {
 					if a.activePane == paneTools {
 						a.activePane = paneChat
 					} else {
@@ -1094,38 +1089,12 @@ func (a *desktopApp) view(c *ui.Context) {
 							a.refreshServeAsync()
 						}
 					}
-				}
-				toolsBtn.Children(func() {
-					icCol := pal.muted
-					if a.activePane == paneTools {
-						icCol = pal.primary
-					}
-					ui.Icon(c, iconWrench).Width(13).Height(13).TextColor(icCol)
-					ui.Text(c, "工具").FontSize(11).Bold().TextColor(pal.text)
 				})
-
-				setBtn := ui.Row(c.Key("open-settings")).Padding(5, 8).Radius(8).Gap(4).AlignItems(ui.Center)
-				if a.activePane == paneSettings {
-					setBtn.Background(pal.soft).Border(1, pal.primary.Alpha(0.5))
-				} else if setBtn.Hovered() {
-					setBtn.Background(pal.soft)
-				}
-				if setBtn.Clicked() {
+				a.renderIconButton(c, "open-settings", iconSettings, "设置", a.activePane == paneSettings, false, a.availableUpdate != nil, pal, func() {
 					if a.activePane == paneSettings {
 						a.activePane = paneChat
 					} else {
 						a.activePane = paneSettings
-					}
-				}
-				setBtn.Children(func() {
-					icCol := pal.muted
-					if a.activePane == paneSettings {
-						icCol = pal.primary
-					}
-					ui.Icon(c, iconSettings).Width(13).Height(13).TextColor(icCol)
-					ui.Text(c, "设置").FontSize(11).Bold().TextColor(pal.text)
-					if a.availableUpdate != nil {
-						ui.Box(c).Width(6).Height(6).Radius(3).Background(pal.coral)
 					}
 				})
 			})
@@ -1186,53 +1155,24 @@ func (a *desktopApp) view(c *ui.Context) {
 				})
 				if hasPeer {
 					if peer.Online && !strings.EqualFold(peer.OS, "windows") {
-						sshBtn := ui.Row(c.Key("ssh-one")).Padding(4, 9).Radius(8).Gap(4).
-							AlignItems(ui.Center).Border(1, pal.border).Background(pal.cardBg)
-						if sshBtn.Hovered() {
-							sshBtn.Background(pal.soft)
-						}
-						if sshBtn.Clicked() {
+						a.renderIconButton(c, "ssh-one", iconTerminal, "SSH 终端连接", false, false, false, pal, func() {
 							a.openPeerSSH(peer)
-						}
-						sshBtn.Children(func() {
-							ui.Icon(c, iconTerminal).Width(13).Height(13).TextColor(pal.primary)
-							ui.Text(c, "SSH").FontSize(11).TextColor(pal.text)
 						})
 					}
-					detBtn := ui.Row(c.Key("detail-one")).Padding(4, 9).Radius(8).Gap(4).
-						AlignItems(ui.Center).Border(1, pal.border).Background(pal.cardBg)
-					if a.showPeerDetail {
-						detBtn.Background(pal.soft).Border(1, pal.primary.Alpha(0.5))
-					} else if detBtn.Hovered() {
-						detBtn.Background(pal.soft)
-					}
-					if detBtn.Clicked() {
+					a.renderIconButton(c, "detail-one", iconInfo, "节点深度详情", a.showPeerDetail, false, false, pal, func() {
 						a.showPeerDetail = !a.showPeerDetail
 						if a.showPeerDetail {
 							a.loadPeerDetailAsync(peer)
 						}
-					}
-					detBtn.Children(func() {
-						ui.Icon(c, iconInfo).Width(13).Height(13).TextColor(pal.primary)
-						ui.Text(c, "详情").FontSize(11).TextColor(pal.text)
 					})
 					if peer.Online {
 						ps := a.pingResults[peer.Name]
-						pBtn := ui.Row(c.Key("ping-one")).Padding(4, 9).Radius(8).Gap(4).
-							AlignItems(ui.Center).Border(1, pal.border).Background(pal.cardBg)
-						if pBtn.Hovered() && !ps.Loading {
-							pBtn.Background(pal.soft)
+						pingTip := "测试节点延迟"
+						if ps.Loading {
+							pingTip = "正在测速…"
 						}
-						if pBtn.Clicked() && !ps.Loading {
+						a.renderIconButton(c, "ping-one", iconGauge, pingTip, false, ps.Loading, false, pal, func() {
 							a.pingOneAsync(peer)
-						}
-						pBtn.Children(func() {
-							ui.Icon(c, iconGauge).Width(13).Height(13).TextColor(pal.primary)
-							lbl := "测速"
-							if ps.Loading {
-								lbl = "测速中…"
-							}
-							ui.Text(c, lbl).FontSize(11).TextColor(pal.text)
 						})
 					}
 					lbl, col := peerBadge(peer)
@@ -1338,7 +1278,7 @@ func (a *desktopApp) view(c *ui.Context) {
 
 					// 3. Bottom toolbar: [ + ]  ...  [ -> ]
 					ui.Row(c).FillWidth().Padding(2, 0, 0, 0).Gap(8).AlignItems(ui.Center).Children(func() {
-						plusBtn := ui.Box(c.Key("pick-file")).Width(32).Height(32).Radius(16).Center()
+						plusBtn := ui.Box(c.Key("pick-file")).Width(32).Height(32).Radius(16).Center().Tooltip("选择文件")
 						if hasPeer {
 							if plusBtn.Hovered() {
 								plusBtn.Background(pal.soft)
@@ -1362,7 +1302,7 @@ func (a *desktopApp) view(c *ui.Context) {
 
 						// Circular send arrow button (AGY style, brand primary color)
 						canSend := hasPeer && !a.sending && (strings.TrimSpace(a.draft) != "" || len(a.attachments) > 0)
-						sendBtn := ui.Box(c.Key("send-btn")).Width(34).Height(34).Radius(17).Center()
+						sendBtn := ui.Box(c.Key("send-btn")).Width(34).Height(34).Radius(17).Center().Tooltip("发送 (Enter)")
 						if canSend {
 							bg := pal.primary
 							if sendBtn.Hovered() {

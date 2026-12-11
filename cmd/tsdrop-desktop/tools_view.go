@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"tsdrop/internal/fileshare"
 	"tsdrop/internal/tsclient"
 )
 
@@ -111,7 +112,7 @@ func (a *desktopApp) startServeAsync() {
 				return
 			}
 			localSrv = &http.Server{
-				Handler:           http.FileServer(http.Dir(target)),
+				Handler:           fileshare.NewHandler(target),
 				ReadHeaderTimeout: 15 * time.Second,
 			}
 			localURL = "http://" + ln.Addr().String()
@@ -141,7 +142,11 @@ func (a *desktopApp) startServeAsync() {
 				a.serveErr = ""
 				a.serveEntries = entries
 				a.serveTarget = ""
-				a.statusText = "已开启内网 HTTPS 服务共享"
+				if useHTTPS {
+					a.statusText = "已开启内网 HTTPS 服务共享"
+				} else {
+					a.statusText = "已开启内网 HTTP 服务共享"
+				}
 			}
 			a.invalidate()
 		})
@@ -244,17 +249,8 @@ func (a *desktopApp) renderToolsPane(c *ui.Context, pal brandPalette) {
 	ui.Column(c).Grow(1).MinWidth(0).FillHeight().Clip().Background(pal.mainBg).Children(func() {
 		// Header with Back + Tabs
 		ui.Row(c).FillWidth().MinWidth(0).Padding(14, 20).AlignItems(ui.Center).Gap(12).Children(func() {
-			backBtn := ui.Row(c.Key("tools-back")).Padding(5, 10).Radius(8).Gap(5).
-				AlignItems(ui.Center).Border(1, pal.border).Background(pal.cardBg)
-			if backBtn.Hovered() {
-				backBtn.Background(pal.soft)
-			}
-			if backBtn.Clicked() {
+			a.renderIconButton(c, "tools-back", iconArrowLeft, "返回聊天", false, false, false, pal, func() {
 				a.activePane = paneChat
-			}
-			backBtn.Children(func() {
-				ui.Icon(c, iconArrowLeft).Width(14).Height(14).TextColor(pal.text)
-				ui.Text(c, "返回").FontSize(12).TextColor(pal.text)
 			})
 			ui.Text(c, "Tailscale 工具箱").FontSize(16).Bold().TextColor(pal.text)
 			ui.Spacer(c)
@@ -442,7 +438,7 @@ func (a *desktopApp) renderServeTab(c *ui.Context, pal brandPalette) {
 				lbl = "处理中…"
 			}
 			a.renderPillButton(c, "serve-start", iconGlobe, lbl, true, a.serveBusy || strings.TrimSpace(a.serveTarget) == "", pal, a.startServeAsync)
-			a.renderPillButton(c, "serve-refresh", iconRefresh, "刷新列表", false, a.serveBusy, pal, a.refreshServeAsync)
+			a.renderIconButton(c, "serve-refresh", iconRefresh, "刷新共享列表", false, a.serveBusy, false, pal, a.refreshServeAsync)
 			if len(a.serveEntries) > 0 {
 				a.renderPillButton(c, "serve-reset", iconTrash, "全部停止", false, a.serveBusy, pal, a.resetServeAsync)
 			}
@@ -483,11 +479,11 @@ func (a *desktopApp) renderServeTab(c *ui.Context, pal brandPalette) {
 					a.localServeMu.Unlock()
 					ui.Textf(c, "目标: %s · %s", displayTarget, scope).FontSize(11).TextColor(pal.muted).Wrap()
 				})
-				a.renderPillButton(c, "copy-"+ent.URL, iconCopy, "复制", false, false, pal, func() {
+				a.renderIconButton(c, "copy-"+ent.URL, iconCopy, "复制链接", false, false, false, pal, func() {
 					mygo.Clipboard.WriteText(ent.URL)
 					a.statusText = "已复制链接：" + ent.URL
 				})
-				a.renderPillButton(c, "open-"+ent.URL, iconExternalLink, "打开", false, false, pal, func() {
+				a.renderIconButton(c, "open-"+ent.URL, iconExternalLink, "在浏览器中打开", false, false, false, pal, func() {
 					_ = mygo.Shell.OpenExternal(ent.URL)
 				})
 			})

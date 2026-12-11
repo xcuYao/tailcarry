@@ -95,17 +95,8 @@ func (a *desktopApp) renderSettingsPane(c *ui.Context, pal brandPalette) {
 	ui.Column(c).Grow(1).MinWidth(0).FillHeight().Clip().Background(pal.mainBg).Children(func() {
 		// Header
 		ui.Row(c).FillWidth().Padding(14, 20).AlignItems(ui.Center).Gap(10).Children(func() {
-			backBtn := ui.Row(c.Key("settings-back")).Padding(5, 10).Radius(8).Gap(5).
-				AlignItems(ui.Center).Border(1, pal.border).Background(pal.cardBg)
-			if backBtn.Hovered() {
-				backBtn.Background(pal.soft)
-			}
-			if backBtn.Clicked() {
+			a.renderIconButton(c, "settings-back", iconArrowLeft, "返回聊天", false, false, false, pal, func() {
 				a.activePane = paneChat
-			}
-			backBtn.Children(func() {
-				ui.Icon(c, iconArrowLeft).Width(14).Height(14).TextColor(pal.text)
-				ui.Text(c, "返回").FontSize(12).TextColor(pal.text)
 			})
 			ui.Text(c, "设置").FontSize(16).Bold().TextColor(pal.text)
 		})
@@ -203,6 +194,31 @@ func (a *desktopApp) renderSettingsPane(c *ui.Context, pal brandPalette) {
 			ui.Text(c, singleLineSummary(a.statusText, 80)).FontSize(11).TextColor(pal.muted).Grow(1).MinWidth(0).SingleLine().MaxLines(1)
 			ui.Text(c, "MIT License").FontSize(11).TextColor(pal.muted).Shrink(0)
 		})
+	})
+}
+
+func (a *desktopApp) renderIconButton(c *ui.Context, key string, ic *ui.SVG, tip string, active, disabled, badge bool, pal brandPalette, onClick func()) {
+	btn := ui.Box(c.Key(key)).Width(30).Height(30).Radius(8).Center().Tooltip(tip)
+	icCol := pal.muted
+	if active {
+		btn.Background(pal.soft).Border(1, pal.primary.Alpha(0.5))
+		icCol = pal.primary
+	} else if !disabled && btn.Hovered() {
+		btn.Background(pal.soft).Border(1, pal.border)
+		icCol = pal.primary
+	} else {
+		btn.Background(pal.cardBg).Border(1, pal.border)
+	}
+	if disabled {
+		btn.Opacity(0.45)
+	} else if btn.Clicked() {
+		onClick()
+	}
+	btn.Children(func() {
+		ui.Icon(c, ic).Width(15).Height(15).TextColor(icCol)
+		if badge {
+			ui.Box(c).Absolute().Top(4).Right(4).Width(6).Height(6).Radius(3).Background(pal.coral)
+		}
 	})
 }
 
