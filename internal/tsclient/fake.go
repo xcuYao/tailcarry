@@ -40,7 +40,7 @@ func (f *Fake) Netcheck(context.Context) (NetcheckReport, error) {
 }
 
 func (f *Fake) ServeStatus(context.Context) ([]ServeEntry, error) { return nil, nil }
-func (f *Fake) ServeStart(context.Context, string, int) error     { return nil }
+func (f *Fake) ServeStart(context.Context, string, int, bool) error { return nil }
 func (f *Fake) ServeReset(context.Context) error                  { return nil }
 func (f *Fake) WhoIsDetail(_ context.Context, ip netip.Addr) (PeerDetail, error) {
 	p, err := f.WhoIs(context.Background(), ip)

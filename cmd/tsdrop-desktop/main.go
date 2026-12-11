@@ -35,7 +35,7 @@ var appIconPNG []byte
 //go:embed icon-tray.png
 var trayIconPNG []byte
 
-var version = "0.6.0"
+var version = "0.6.1"
 
 const (
 	paneChat     = "chat"
@@ -162,6 +162,7 @@ type desktopApp struct {
 	netcheckErr      string
 	netcheckReport   *tsclient.NetcheckReport
 	serveBusy        bool
+	serveUseHTTPS    bool
 	serveErr         string
 	serveTarget      string
 	servePort        string

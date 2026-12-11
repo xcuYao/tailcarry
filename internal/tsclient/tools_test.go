@@ -47,10 +47,18 @@ func TestParseServeStatus(t *testing.T) {
 	}
 
 	raw := `{
+		"TCP": {
+			"8080": { "HTTP": true },
+			"443": { "HTTPS": true }
+		},
 		"Web": {
+			"my-mac.tail0000.ts.net:8080": {
+				"Handlers": {
+					"/": { "Proxy": "http://127.0.0.1:3000" }
+				}
+			},
 			"my-mac.tail0000.ts.net:443": {
 				"Handlers": {
-					"/": { "Proxy": "http://127.0.0.1:3000" },
 					"/files": { "Path": "/tmp/share" }
 				}
 			}
@@ -63,10 +71,10 @@ func TestParseServeStatus(t *testing.T) {
 	if err != nil || len(entries) != 2 {
 		t.Fatalf("ParseServeStatus = (%+v, %v)", entries, err)
 	}
-	if entries[0].URL != "https://my-mac.tail0000.ts.net/" || entries[0].Target != "http://127.0.0.1:3000" || !entries[0].Funnel {
+	if entries[0].URL != "http://my-mac.tail0000.ts.net:8080/" || entries[0].Target != "http://127.0.0.1:3000" || entries[0].Funnel {
 		t.Fatalf("unexpected entry[0]: %+v", entries[0])
 	}
-	if entries[1].URL != "https://my-mac.tail0000.ts.net/files" || entries[1].Target != "/tmp/share" {
+	if entries[1].URL != "https://my-mac.tail0000.ts.net/files" || entries[1].Target != "/tmp/share" || !entries[1].Funnel {
 		t.Fatalf("unexpected entry[1]: %+v", entries[1])
 	}
 }

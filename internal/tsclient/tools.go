@@ -154,6 +154,10 @@ func (c *CLI) ServeStatus(ctx context.Context) ([]ServeEntry, error) {
 }
 
 type serveStatusJSON struct {
+	TCP map[string]struct {
+		HTTPS bool `json:"HTTPS"`
+		HTTP  bool `json:"HTTP"`
+	} `json:"TCP"`
 	Web map[string]struct {
 		Handlers map[string]struct {
 			Proxy string `json:"Proxy"`
@@ -182,10 +186,18 @@ func ParseServeStatus(raw []byte) ([]ServeEntry, error) {
 		funnel := st.AllowFunnel[hp]
 		scheme := "https"
 		hostDisplay := hp
-		if strings.HasSuffix(hp, ":443") {
-			hostDisplay = strings.TrimSuffix(hp, ":443")
-		} else if strings.HasSuffix(hp, ":80") {
+		port := ""
+		if colon := strings.LastIndexByte(hp, ':'); colon >= 0 {
+			port = hp[colon+1:]
+		}
+		if tcp, ok := st.TCP[port]; ok && tcp.HTTP && !tcp.HTTPS {
 			scheme = "http"
+		} else if port == "80" {
+			scheme = "http"
+		}
+		if scheme == "https" && port == "443" {
+			hostDisplay = strings.TrimSuffix(hp, ":443")
+		} else if scheme == "http" && port == "80" {
 			hostDisplay = strings.TrimSuffix(hp, ":80")
 		}
 		for mount, h := range w.Handlers {
@@ -211,15 +223,26 @@ func ParseServeStatus(raw []byte) ([]ServeEntry, error) {
 }
 
 // ServeStart exposes target (port number, localhost URL, or directory path)
-// in the background via `tailscale serve --bg`.
-func (c *CLI) ServeStart(ctx context.Context, target string, httpsPort int) error {
+// in the background via `tailscale serve --bg`. When useHTTPS is false, it
+// uses HTTP (no Let's Encrypt cert needed, encrypted by WireGuard).
+func (c *CLI) ServeStart(ctx context.Context, target string, port int, useHTTPS bool) error {
 	target = strings.TrimSpace(target)
 	if target == "" {
 		return fmt.Errorf("empty serve target")
 	}
 	args := []string{"serve", "--bg"}
-	if httpsPort > 0 && httpsPort != 443 {
-		args = append(args, fmt.Sprintf("--https=%d", httpsPort))
+	if useHTTPS {
+		if port <= 0 {
+			port = 443
+		}
+		if port != 443 {
+			args = append(args, fmt.Sprintf("--https=%d", port))
+		}
+	} else {
+		if port <= 0 {
+			port = 80
+		}
+		args = append(args, fmt.Sprintf("--http=%d", port))
 	}
 	args = append(args, target)
 	_, err := c.run(ctx, args...)

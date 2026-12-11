@@ -71,20 +71,24 @@ func (a *desktopApp) startServeAsync() {
 		a.invalidate()
 		return
 	}
-	httpsPort := 443
+	port := 80
+	if a.serveUseHTTPS {
+		port = 443
+	}
 	if p := strings.TrimSpace(a.servePort); p != "" {
 		n, err := strconv.Atoi(p)
 		if err != nil || n < 1 || n > 65535 {
-			a.serveErr = "对外 HTTPS 端口无效（请输入 1-65535）"
+			a.serveErr = "对外端口无效（请输入 1-65535）"
 			a.statusText = a.serveErr
 			a.invalidate()
 			return
 		}
-		httpsPort = n
+		port = n
 	}
 
 	a.serveBusy = true
 	a.serveErr = ""
+	useHTTPS := a.serveUseHTTPS
 	a.statusText = fmt.Sprintf("正在开启 Tailscale Serve (%s)…", target)
 	a.invalidate()
 
@@ -115,7 +119,7 @@ func (a *desktopApp) startServeAsync() {
 			go func() { _ = localSrv.Serve(ln) }()
 		}
 
-		err := a.ts.ServeStart(a.ctx, serveArg, httpsPort)
+		err := a.ts.ServeStart(a.ctx, serveArg, port, useHTTPS)
 		if err != nil && localSrv != nil {
 			_ = localSrv.Close()
 		}
@@ -405,17 +409,30 @@ func (a *desktopApp) renderServeTab(c *ui.Context, pal brandPalette) {
 	// Create new serve card
 	ui.Column(c).FillWidth().MinWidth(0).Padding(16, 18).Radius(14).Border(1, pal.border).Background(pal.cardBg).Gap(12).Children(func() {
 		ui.Column(c).Gap(3).Children(func() {
-			ui.Text(c, "一键内网 HTTPS 服务共享 (tailscale serve)").FontSize(14).Bold().TextColor(pal.text)
-			ui.Text(c, "把本机端口（如 3000）或本地文件夹以合法 HTTPS 域名分享给同一 tailnet 内的设备，不暴露到公网。").FontSize(12).TextColor(pal.muted).Wrap()
+			ui.Text(c, "一键内网服务共享 (tailscale serve)").FontSize(14).Bold().TextColor(pal.text)
+			ui.Text(c, "把本机端口（如 3000）或本地文件夹分享给同一 tailnet 内的设备。默认走 HTTP（底层 WireGuard 已加密，免证书秒开）。").FontSize(12).TextColor(pal.muted).Wrap()
 		})
 
 		ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.TextInput(c.Key("serve-target"), &a.serveTarget).
 				Grow(1).MinWidth(0).
 				Placeholder("本地端口（如 3000）、URL 或文件夹路径…")
+			portPh := "端口 80"
+			if a.serveUseHTTPS {
+				portPh = "端口 443"
+			}
 			ui.TextInput(c.Key("serve-port"), &a.servePort).
-				Width(90).
-				Placeholder("HTTPS 443")
+				Width(82).
+				Placeholder(portPh)
+			// Protocol toggle: HTTP (default) / HTTPS
+			ui.Row(c).Padding(2).Radius(8).Background(pal.mainBg).Border(1, pal.border).Gap(2).Children(func() {
+				a.renderToolTab(c, "proto-http", iconGlobe, "HTTP", !a.serveUseHTTPS, pal, func() {
+					a.serveUseHTTPS = false
+				})
+				a.renderToolTab(c, "proto-https", iconGlobe, "HTTPS", a.serveUseHTTPS, pal, func() {
+					a.serveUseHTTPS = true
+				})
+			})
 			a.renderPillButton(c, "serve-pick-dir", iconFolder, "选目录", false, a.serveBusy, pal, a.pickServeDir)
 		})
 
